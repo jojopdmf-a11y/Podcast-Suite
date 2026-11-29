@@ -73,6 +73,19 @@ struct MarkerTitleField: NSViewRepresentable {
 }
 
 final class MarkerTitleNSTextField: NSTextField {
+    /// The field only exists while a marker is being named, so take focus as soon as it is on screen.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window === window else { return }
+            if window.firstResponder !== self.currentEditor() {
+                window.makeFirstResponder(self)
+            }
+            self.currentEditor()?.selectAll(nil)
+        }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         if became {
