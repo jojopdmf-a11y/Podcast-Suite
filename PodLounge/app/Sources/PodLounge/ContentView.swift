@@ -1,6 +1,7 @@
 import AppKit
 import LilLevelerKit
 import PodLoungeCore
+import PodProducerKit
 import SwiftUI
 
 enum DepotChrome {
@@ -90,6 +91,7 @@ struct ContentView: View {
         }
         .onChange(of: session.activeWorkspace) { _, _ in
             session.stopDepotPlayback()
+            DeckTextFocus.resignKeyWindow()
         }
         .onAppear {
             if UITestMode.argument("-UITestAutoOpen") == "stripper" {
@@ -203,6 +205,8 @@ struct ContentView: View {
             .disabled(session.package == nil)
             .frame(maxWidth: 420)
             .accessibilityIdentifier("lounge.projectName")
+            .onSubmit { LoungeProjectNameFocus.release(.submit) }
+            .onExitCommand { LoungeProjectNameFocus.release(.escape) }
             if session.isDirty {
                 Text("Unsaved")
                     .font(.system(size: 11, weight: .semibold))

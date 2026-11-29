@@ -476,6 +476,10 @@ final class MixerSession: ObservableObject {
     var suppressExportReveal = false
     /// Lounge can delete any selected track. Standalone still removes only an empty speaker strip.
     var allowRemovingTracksWithAudio = false
+    /// Lounge can hide the DSP column. Standalone always shows it. Hiding does not change the sound.
+    var allowHidingDSP = false
+    /// Lounge export starts with only the Complete 2-mix checked and writes into TheValet.
+    var exportIntoValet = false
     /// Fires after a strip leaves the session so the Lounge can save TheDecks.
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.
@@ -1819,14 +1823,14 @@ final class MixerSession: ObservableObject {
         }
     }
 
-    func makeExportItems() -> [MixerExportItem] {
+    func makeExportItems(mixOnly: Bool = false) -> [MixerExportItem] {
         var items: [MixerExportItem] = []
         for (index, voice) in voices.enumerated() {
             items.append(
                 MixerExportItem(
                     id: "voice-\(voice.id)",
                     kind: .voice(index),
-                    enabled: true,
+                    enabled: !mixOnly,
                     name: "\(voice.bounceStemBaseName)_fixed",
                     label: voice.name,
                     role: "Speaker stem"
@@ -1838,7 +1842,7 @@ final class MixerSession: ObservableObject {
                 MixerExportItem(
                     id: "stereo-\(bed.id)",
                     kind: .stereo(index),
-                    enabled: true,
+                    enabled: !mixOnly,
                     name: "\(bed.bounceStemBaseName)_fixed",
                     label: bed.name,
                     role: index == 0 ? "Music" : "Stereo bed"

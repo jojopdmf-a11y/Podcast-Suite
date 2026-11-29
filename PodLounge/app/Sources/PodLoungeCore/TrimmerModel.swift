@@ -143,6 +143,17 @@ extension TrimmerClip: Codable {
     }
 }
 
+/// The inline name field that should open on a marker, with the draft already filled in.
+public struct MarkerNameEdit: Equatable, Sendable {
+    public var markerID: UUID
+    public var draft: String
+
+    public init(markerID: UUID, draft: String) {
+        self.markerID = markerID
+        self.draft = draft
+    }
+}
+
 public struct TrimmerMarker: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var time: Double
@@ -560,9 +571,29 @@ public struct TrimmerDocument: Codable, Equatable, Sendable {
     }
 
     public func addingMarker(at time: Double, title: String) -> TrimmerDocument {
+        addingMarker(TrimmerMarker(time: max(0, time), title: title))
+    }
+
+    /// Inserts this marker, keeping its id so the name field can open on that flag.
+    public func addingMarker(_ marker: TrimmerMarker) -> TrimmerDocument {
         var copy = self
-        copy.markers.append(TrimmerMarker(time: max(0, time), title: title))
+        var stored = marker
+        stored.time = max(0, marker.time)
+        copy.markers.append(stored)
         return copy
+    }
+
+    /// Suggested title, the new marker, and the edit that should open on its id.
+    public func addingMarkerForEdit(at time: Double, id: UUID = UUID()) -> (document: TrimmerDocument, edit: MarkerNameEdit) {
+        let title = suggestedChapterTitle()
+        let marker = TrimmerMarker(id: id, time: max(0, time), title: title)
+        return (addingMarker(marker), MarkerNameEdit(markerID: id, draft: title))
+    }
+
+    /// A blank name is stored as "Marker".
+    public static func committedMarkerTitle(_ draft: String) -> String {
+        let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Marker" : title
     }
 
     public func renamingMarker(id: UUID, title: String) -> TrimmerDocument {

@@ -7,8 +7,13 @@ struct ContentView: View {
     var chrome: ProducerChrome = .application
     var onAddSelectedDepot: (() -> Void)? = nil
     var onImportURLs: (([URL]) -> Void)? = nil
+    /// Lounge groups playback over the waveform and track buttons over DSP. Standalone leaves this off.
+    var splitTopBar: Bool = false
     @State private var isDropTargeted = false
     @State private var spaceMonitor: Any?
+    @State private var deskFocusMonitor: Any?
+    /// Hidden only while `session.allowHidingDSP` is on. A new mixer starts with the panel shown.
+    @State private var dspHidden = false
     @State private var showAbout = false
     @State private var showExport = false
     @State private var exportItems: [MixerExportItem] = []
@@ -57,19 +62,8 @@ struct ContentView: View {
             .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 10) {
-                    header
-                    if session.hasSession {
-                        // Waveform sits over the strips only. DSP + master fill the full column
-                        // beside it, so the panel is taller than a strip and is not clipped.
-                        sessionDesk
-                            .frame(maxWidth: .infinity, minHeight: SelectedChannelPanel.minimumHeight, maxHeight: .infinity)
-                    } else {
-                        dropZone
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                deskColumn
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -89,6 +83,7 @@ struct ContentView: View {
         .onAppear(perform: startSession)
         .onChange(of: session.hasSession) { _, open in
             if open {
+                dspHidden = false
                 session.refreshInputDevices()
             }
         }
@@ -152,6 +147,7 @@ struct ContentView: View {
                 nativeSampleRate: session.sampleRate,
                 sampleRate: $exportSampleRate,
                 format: $exportFormat,
+                showsFolderChooser: !session.exportIntoValet,
                 onCancel: { showExport = false },
                 onExport: {
                     showExport = false
@@ -191,9 +187,14 @@ struct ContentView: View {
     private func importFolderFromMenu(_: Notification) { pickFolder() }
     private func importFilesFromMenu(_: Notification) { pickFiles(append: session.hasSession) }
     private func exportFromMenu(_: Notification) {
-        if chrome == .lounge, session.isRecording { return }
-        guard session.hasSession, session.frameCount > 0, !session.isBouncing else { return }
-        exportItems = session.makeExportItems()
+        guard DeckExportAccess.canPresent(
+            blocksWhileRecording: chrome == .lounge,
+            hasSession: session.hasSession,
+            frameCount: session.frameCount,
+            isRecording: session.isRecording,
+            isBouncing: session.isBouncing
+        ) else { return }
+        exportItems = session.makeExportItems(mixOnly: session.exportIntoValet)
         exportFolder = session.suggestedExportFolder()
         exportSampleRate = .native
         exportFormat = .wav16
@@ -213,11 +214,14 @@ struct ContentView: View {
             session.engine.stop()
         }
         removeSpacebarMonitor()
+        removeDeskFocusMonitor()
     }
 
     private func startSession() {
         session.bindEngine()
         installSpacebarMonitor()
+        installDeskFocusMonitor()
+        DeckTextFocus.resignKeyWindow()
     }
 
     private func installSpacebarMonitor() {
@@ -225,7 +229,7 @@ struct ContentView: View {
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak session] event in
             // Space = play/pause (keyCode 49). Only skip while actively editing text.
             guard event.keyCode == 49 else { return event }
-            if Self.isActivelyEditingText() { return event }
+            if DeckTextFocus.isActivelyEditing(NSApp.keyWindow?.firstResponder) { return event }
             guard let session, !session.isBouncing else { return event }
             if session.isRecording || session.frameCount > 0 {
                 session.togglePlay()
@@ -242,16 +246,91 @@ struct ContentView: View {
         }
     }
 
-    /// True only while a text field / field editor is accepting typing (not merely first responder residue).
-    private static func isActivelyEditingText() -> Bool {
-        guard let fr = NSApp.keyWindow?.firstResponder else { return false }
-        if let tf = fr as? NSTextField {
-            return tf.currentEditor() != nil
+    /// Clicks on the desk leave a name field so the next Space can play. A text field keeps the click.
+    private func installDeskFocusMonitor() {
+        guard deskFocusMonitor == nil else { return }
+        deskFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard let content = event.window?.contentView else { return event }
+            let point = content.convert(event.locationInWindow, from: nil)
+            let hit = content.hitTest(point)
+            if DeckTextFocus.hitIsTextInput(hit) { return event }
+            DeckTextFocus.resign(in: event.window)
+            return event
         }
-        if let tv = fr as? NSTextView {
-            return tv.isEditable && tv.isFieldEditor
+    }
+
+    private func removeDeskFocusMonitor() {
+        if let deskFocusMonitor {
+            NSEvent.removeMonitor(deskFocusMonitor)
+            self.deskFocusMonitor = nil
         }
-        return false
+    }
+
+    /// Waveform over the strips, or the empty drop zone. The Lounge splits the header only while a mixer is open.
+    private var deskColumn: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if splitTopBar, session.hasSession {
+                loungeHeader
+                openDesk
+            } else {
+                header
+                if session.hasSession {
+                    openDesk
+                } else {
+                    dropZone
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+
+    private var openDesk: some View {
+        sessionDesk
+            .frame(maxWidth: .infinity, minHeight: SelectedChannelPanel.minimumHeight, maxHeight: .infinity)
+    }
+
+    private var loungeHeader: some View {
+        DeckLoungeHeader(
+            session: session,
+            reorderStrips: reorderStrips,
+            dspPanelVisible: dspPanelVisible,
+            showDSPButton: session.allowHidingDSP && dspHidden,
+            onBackToTop: { session.restartPlay() },
+            onTogglePlay: { session.togglePlay() },
+            onStandby: { session.toggleRecordStandby() },
+            onRecord: { session.toggleRecord() },
+            onNewTrack: { newTrack() },
+            onRemoveTrack: { removeStripFromMenu(Notification(name: .fixerMixerRemoveStrip)) },
+            onToggleReorder: { toggleReorderFromMenu(Notification(name: .fixerMixerToggleReorder)) },
+            onInput: {
+                NotificationCenter.default.post(name: ProducerTrackControls.inputDeviceNotification, object: nil)
+            },
+            onAddSelected: { onAddSelectedDepot?() },
+            onExport: { exportFromMenu(Notification(name: .fixerMixerExport)) },
+            onShowDSP: { showDSP() }
+        )
+    }
+
+    private var dspPanelVisible: Bool {
+        DeckDSPChrome(allowHiding: session.allowHidingDSP, hidden: dspHidden).panelVisible
+    }
+
+    private func hideDSP() {
+        var chrome = DeckDSPChrome(allowHiding: session.allowHidingDSP, hidden: dspHidden)
+        chrome.hide()
+        dspHidden = chrome.hidden
+    }
+
+    private func showDSP() {
+        var chrome = DeckDSPChrome(allowHiding: session.allowHidingDSP, hidden: dspHidden)
+        chrome.show()
+        dspHidden = chrome.hidden
+    }
+
+    private func revealDSPOnSelect() {
+        var chrome = DeckDSPChrome(allowHiding: session.allowHidingDSP, hidden: dspHidden)
+        chrome.selectChannel()
+        dspHidden = chrome.hidden
     }
 
     private var header: some View {
@@ -479,14 +558,17 @@ struct ContentView: View {
     }
 
     /// Waveform over the strips; selected-channel DSP and master share the column to the right.
+    /// Hiding DSP drops only that column. The Master strip stays, and the waveform uses the width.
     private var sessionDesk: some View {
         HStack(alignment: .top, spacing: 10) {
             stripColumn
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            selectedChannelPane
-                .frame(maxHeight: .infinity, alignment: .top)
-                .layoutPriority(1)
+            if dspPanelVisible {
+                selectedChannelPane
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .layoutPriority(1)
+            }
 
             masterStrip
                 .layoutPriority(1)
@@ -753,6 +835,13 @@ struct ContentView: View {
     private func focusChannel(_ id: Int) {
         session.selectChannel(id)
         showAllWaveforms = false
+        revealDSPOnSelect()
+    }
+
+    private func selectMaster() {
+        session.selectChannel(ChannelStripState.masterID)
+        showAllWaveforms = false
+        revealDSPOnSelect()
     }
 
     private var inputDeviceMenuContent: some View {
@@ -802,7 +891,8 @@ struct ContentView: View {
                 outL: session.masterCompOutL,
                 outR: session.masterCompOutR,
                 grDb: session.masterCompGRDb,
-                onChange: { session.syncParamsToEngine() }
+                onChange: { session.syncParamsToEngine() },
+                onHideDSP: session.allowHidingDSP ? { hideDSP() } : nil
             )
         } else if let idx = session.stereos.firstIndex(where: { $0.id == session.selectedChannelID }) {
             let channelID = session.stereos[idx].id
@@ -810,7 +900,8 @@ struct ContentView: View {
                 channel: $session.stereos[idx],
                 rtaBins: session.rtaBins,
                 inputIsClipping: { session.inputIsClipping(channelID: channelID) },
-                onChange: { session.syncParamsToEngine() }
+                onChange: { session.syncParamsToEngine() },
+                onHideDSP: session.allowHidingDSP ? { hideDSP() } : nil
             )
         } else if let idx = session.voices.firstIndex(where: { $0.id == session.selectedChannelID }) {
             let channelID = session.voices[idx].id
@@ -821,13 +912,20 @@ struct ContentView: View {
                 onChange: {
                     session.syncParamsToEngine()
                     session.syncLinkedFrom(session.voices[idx].id)
-                }
+                },
+                onHideDSP: session.allowHidingDSP ? { hideDSP() } : nil
             )
         } else {
             VStack(spacing: 8) {
-                Text("SELECTED CHANNEL")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundStyle(MixerTheme.cyanDim)
+                HStack {
+                    Text("SELECTED CHANNEL")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(MixerTheme.cyanDim)
+                    Spacer(minLength: 4)
+                    if session.allowHidingDSP {
+                        DeckHideDSPButton { hideDSP() }
+                    }
+                }
                 Text("Select a strip")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .foregroundStyle(MixerTheme.textSecondary)
@@ -854,16 +952,14 @@ struct ContentView: View {
                 isSelected: session.selectedChannelID == ChannelStripState.masterID,
                 expandsHorizontally: true
             ) {
-                session.selectChannel(ChannelStripState.masterID)
-                showAllWaveforms = false
+                selectMaster()
             }
             .help("Select master — compressor / DSP opens in the selected-channel panel; strip stays pinned")
 
             HStack(spacing: 4) {
                 BypassToggle(bypass: $session.masterComp.bypass)
                 Button {
-                    session.selectChannel(ChannelStripState.masterID)
-                    showAllWaveforms = false
+                    selectMaster()
                 } label: {
                     Text("COMP")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -1110,7 +1206,7 @@ struct ContentView: View {
     }
 }
 
-private struct DeckButtonIdentity: ViewModifier {
+struct DeckButtonIdentity: ViewModifier {
     var identifier: String?
     var label: String?
 
@@ -1121,7 +1217,7 @@ private struct DeckButtonIdentity: ViewModifier {
     }
 }
 
-private struct OptionalAccessibilityID: ViewModifier {
+struct OptionalAccessibilityID: ViewModifier {
     var identifier: String?
 
     func body(content: Content) -> some View {
@@ -1133,7 +1229,7 @@ private struct OptionalAccessibilityID: ViewModifier {
     }
 }
 
-private struct OptionalAccessibilityLabel: ViewModifier {
+struct OptionalAccessibilityLabel: ViewModifier {
     var label: String?
 
     func body(content: Content) -> some View {
