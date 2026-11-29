@@ -82,6 +82,8 @@ struct MixerExportSheet: View {
     var nativeSampleRate: Double
     @Binding var sampleRate: MixerBounceRate
     @Binding var format: MixerBounceFormat
+    /// Standalone shows the folder path and Choose Folder. The Lounge writes into TheValet.
+    var showsFolderChooser: Bool = true
     var onCancel: () -> Void
     var onExport: () -> Void
 
@@ -191,21 +193,27 @@ struct MixerExportSheet: View {
                 Spacer(minLength: 8)
             }
 
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("SAVE TO")
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .tracking(0.8)
-                        .foregroundStyle(MixerTheme.cyanDim)
-                    Text(folder?.path ?? "Choose a folder")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                        .foregroundStyle(MixerTheme.textPrimary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+            if showsFolderChooser {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("SAVE TO")
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(MixerTheme.cyanDim)
+                        Text(folder?.path ?? "Choose a folder")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(MixerTheme.textPrimary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                    Button("CHOOSE FOLDER…") { pickFolder() }
+                        .buttonStyle(MixerGhostButtonStyle())
                 }
-                Spacer(minLength: 8)
-                Button("CHOOSE FOLDER…") { pickFolder() }
-                    .buttonStyle(MixerGhostButtonStyle())
+            } else {
+                Text("Saves into TheValet.")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(MixerTheme.textSecondary)
             }
 
             HStack {

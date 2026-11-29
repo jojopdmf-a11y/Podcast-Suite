@@ -54,11 +54,13 @@ struct MixerPrimaryButtonStyle: ButtonStyle {
 
 struct MixerGhostButtonStyle: ButtonStyle {
     var engaged: Bool = false
+    /// Shorter face for a button that has to sit in a short panel header.
+    var compact: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, compact ? 8 : 10)
+            .padding(.vertical, compact ? 3 : 7)
             .foregroundStyle((engaged || configuration.isPressed) ? MixerTheme.lime : MixerTheme.cyan)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)

@@ -278,6 +278,8 @@ public final class ProducerLoungeModel: ObservableObject {
         session.protectTakeUntilStop = true
         session.suppressExportReveal = true
         session.allowRemovingTracksWithAudio = true
+        session.allowHidingDSP = true
+        session.exportIntoValet = true
         session.onRecordingFlagChanged = { [weak self] recording in
             self?.isRecording = recording
             self?.onRecordingChange?(recording)
@@ -395,7 +397,8 @@ public struct ProducerDeskView: View {
             session: model.session,
             chrome: .lounge,
             onAddSelectedDepot: { model.onAddSelected?() },
-            onImportURLs: { urls in model.onImportURLs?(urls) }
+            onImportURLs: { urls in model.onImportURLs?(urls) },
+            splitTopBar: true
         )
     }
 }

@@ -8,6 +8,8 @@ struct SelectedChannelPanel: View {
     /// Polled by the clip lamp. True for about 2 seconds after the post-gain input hits 0 dBFS.
     var inputIsClipping: () -> Bool = { false }
     var onChange: () -> Void
+    /// Lounge only. Nil keeps the panel up, which is the standalone desk.
+    var onHideDSP: (() -> Void)? = nil
 
     @State private var isRenaming = false
     @FocusState private var nameFieldFocused: Bool
@@ -116,6 +118,9 @@ struct SelectedChannelPanel: View {
                 }
             }
             Spacer(minLength: 4)
+            if let onHideDSP {
+                DeckHideDSPButton(action: onHideDSP)
+            }
             inputGainCluster
         }
         .frame(height: Layout.headerBlock, alignment: .center)

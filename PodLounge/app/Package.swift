@@ -41,6 +41,7 @@ let package = Package(
             dependencies: [
                 "PodLoungeCore",
                 .product(name: "LilLevelerKit", package: "LilLevelerKit"),
+                .product(name: "PodProducerKit", package: "PodProducerKit"),
             ],
             path: "Tests/PodLoungeTests"
         ),

@@ -14,6 +14,7 @@ struct TrimmerWorkspaceView: View {
     @State private var selectedMarkerID: UUID?
     @State private var editingMarkerID: UUID?
     @State private var editingTitle = ""
+    @FocusState private var markerNameFocused: Bool
     @State private var rangeSelection: CutRange?
     @State private var pendingDelete: PendingCut?
     @State private var faderDraft: [TrimmerTrackID: Double] = [:]
@@ -722,10 +723,8 @@ struct TrimmerWorkspaceView: View {
                 .font(.system(size: 9))
                 .foregroundStyle(LoungeTheme.cyan)
             if editingMarkerID == marker.id {
-                TextField("Marker", text: $editingTitle, onCommit: commitMarkerTitle)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 90)
+                MarkerTitleField(text: $editingTitle, isFocused: $markerNameFocused, onSubmit: commitMarkerTitle)
+                    .frame(width: 110, height: 16)
             } else {
                 Text(marker.title.isEmpty ? "Marker" : marker.title)
                     .font(.system(size: 10, weight: .semibold))
@@ -744,16 +743,15 @@ struct TrimmerWorkspaceView: View {
                 .stroke(selected ? LoungeTheme.text : LoungeTheme.cyan.opacity(0.7), lineWidth: 1)
         )
         .offset(y: 5)
-        .modifier(FollowDrag(minimum: 3) { translation in
+        .modifier(MarkerFlagDrag(enabled: editingMarkerID != marker.id) { translation in
             let time = max(0, marker.time + Double(translation.width / pixelsPerSecond))
             commit("Move Marker") { $0 = $0.movingMarker(id: marker.id, to: time) }
         })
         .onTapGesture(count: 2) {
-            editingMarkerID = marker.id
-            editingTitle = marker.title
-            selectedMarkerID = marker.id
+            beginMarkerEdit(MarkerNameEdit(markerID: marker.id, draft: marker.title))
         }
         .onTapGesture {
+            guard editingMarkerID != marker.id else { return }
             selectedMarkerID = marker.id
             selectedClipID = nil
             rangeSelection = nil
@@ -1196,14 +1194,23 @@ struct TrimmerWorkspaceView: View {
     }
 
     private func addMarker() {
-        let title = shown.suggestedChapterTitle()
-        commit("Add Marker") { $0 = $0.addingMarker(at: transport.playhead, title: title) }
+        let added = shown.addingMarkerForEdit(at: transport.playhead)
+        commit("Add Marker") { $0 = added.document }
+        beginMarkerEdit(added.edit)
+    }
+
+    private func beginMarkerEdit(_ edit: MarkerNameEdit) {
+        editingMarkerID = edit.markerID
+        editingTitle = edit.draft
+        selectedMarkerID = edit.markerID
+        DispatchQueue.main.async { markerNameFocused = true }
     }
 
     private func commitMarkerTitle() {
         guard let id = editingMarkerID else { return }
-        let title = editingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        commit("Rename Marker") { $0 = $0.renamingMarker(id: id, title: title.isEmpty ? "Marker" : title) }
+        let title = TrimmerDocument.committedMarkerTitle(editingTitle)
+        commit("Rename Marker") { $0 = $0.renamingMarker(id: id, title: title) }
+        markerNameFocused = false
         editingMarkerID = nil
     }
 
@@ -1470,6 +1477,21 @@ struct TrimmerWorkspaceView: View {
             }
         }
         return pairs
+    }
+}
+
+/// Drag-to-move stands down while the name field is open so typing can select the text.
+private struct MarkerFlagDrag: ViewModifier {
+    var enabled: Bool
+    var onEnded: (CGSize) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.modifier(FollowDrag(minimum: 3, onEnded: onEnded))
+        } else {
+            content
+        }
     }
 }
 

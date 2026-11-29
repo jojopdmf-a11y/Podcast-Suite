@@ -789,6 +789,8 @@ struct MasterCompressorPanel: View {
     var outR: Float
     var grDb: Float
     var onChange: () -> Void
+    /// Lounge only. Nil keeps the panel up, which is the standalone desk.
+    var onHideDSP: (() -> Void)? = nil
 
     @State private var meterMode = 1 // 0 GR, 1 OUT, 2 IN
 
@@ -890,6 +892,9 @@ struct MasterCompressorPanel: View {
                     .foregroundStyle(APILook.label)
             }
             Spacer()
+            if let onHideDSP {
+                DeckHideDSPButton(action: onHideDSP)
+            }
             HStack(spacing: 6) {
                 BypassToggle(bypass: $state.bypass)
                 Text("COMP")
