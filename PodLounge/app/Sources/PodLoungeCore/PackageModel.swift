@@ -2,8 +2,11 @@ import Foundation
 
 public enum PackageLayout {
     public static let formatVersion = 1
+    /// Older projects stored their info here. Still read. New saves use `infoFileName(forPackage:)`.
     public static let manifestFileName = "manifest.json"
     public static let pathExtension = "podlounge"
+    /// Used when the folder name sanitizes to nothing.
+    public static let fallbackInfoFileName = "Project.json"
     public static let reservedDirectories = [
         "depot",
         "depot/originals",
@@ -11,6 +14,48 @@ public enum PackageLayout {
         "workspaces",
         "recovery",
     ]
+
+    /// `<folder name>.json` for a `.podlounge` package.
+    /// Strips `/`, `:`, control characters, and leading dots, trims whitespace,
+    /// and caps the stem at 100 characters. An empty result is `Project.json`.
+    /// Other Unicode is kept.
+    public static func infoFileName(forPackage packageURL: URL) -> String {
+        var stem = packageURL.lastPathComponent
+        let suffix = "." + pathExtension
+        if stem.lowercased().hasSuffix(suffix) {
+            stem.removeLast(suffix.count)
+        }
+        return infoFileName(forStem: stem)
+    }
+
+    /// Same rules as `infoFileName(forPackage:)`, for a folder name that is not yet a URL.
+    static func infoFileName(forStem raw: String) -> String {
+        var kept = String.UnicodeScalarView()
+        for scalar in raw.unicodeScalars {
+            if scalar == "/" || scalar == ":" || scalar.value == 0 { continue }
+            if CharacterSet.controlCharacters.contains(scalar) { continue }
+            kept.append(scalar)
+        }
+        var text = String(kept).trimmingCharacters(in: .whitespacesAndNewlines)
+        text = stripLeadingDots(text)
+        if text.count > 100 {
+            text = String(text.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines)
+            text = stripLeadingDots(text)
+        }
+        if text.isEmpty || text == "." || text == ".." {
+            return fallbackInfoFileName
+        }
+        return text + ".json"
+    }
+
+    private static func stripLeadingDots(_ raw: String) -> String {
+        var text = raw
+        while text.hasPrefix(".") {
+            text.removeFirst()
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text
+    }
 }
 
 public struct DepotAsset: Codable, Equatable, Identifiable, Sendable {

@@ -254,8 +254,9 @@ final class ProjectSession: ObservableObject {
                 try? FileManager.default.removeItem(at: folder)
                 throw error
             }
-            // The copy takes the name typed in the Save As box, so the
-            // project name at the top of the Lounge matches the new file.
+            // The copy's info file is named after the new folder (`Name.json`).
+            // Save As does not change the original package. The name typed in
+            // the Save As box becomes the project name at the top of the Lounge.
             copy.manifest.projectName = folder.deletingPathExtension().lastPathComponent
             do {
                 try copy.save()
@@ -315,7 +316,7 @@ final class ProjectSession: ObservableObject {
         applyRename(id: asset.id, to: field.stringValue)
     }
 
-    /// Writes the trimmed name onto the manifest. Empty names and `/` or `:` are refused.
+    /// Writes the trimmed name onto the project list. Empty names and `/` or `:` are refused.
     func applyRename(id: String, to raw: String) {
         guard !navigationLocked else { return }
         guard let package else { return }
@@ -646,6 +647,8 @@ final class ProjectSession: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.message = "Choose a Lounge project."
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Looks only at a folder's own info file: `<Name>.json`, then legacy
+        // `manifest.json`, then a single renamed file. Opening does not write.
         guard let root = ProjectPackage.locateRoot(from: url) else {
             alertMessage = "That folder is not a Lounge project."
             return

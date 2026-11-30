@@ -182,7 +182,7 @@ private func expect<T: Error & Equatable>(
       "projectName" : "Future"
     }
     """
-    let futureURL = folder.appendingPathComponent("manifest.json")
+    let futureURL = folder.appendingPathComponent(PackageLayout.infoFileName(forPackage: folder))
     try Data(future.utf8).write(to: futureURL)
     let futureBytes = try Data(contentsOf: futureURL)
     expect(PackageError.unsupportedFormatVersion(found: 99, supported: 1)) {
@@ -192,7 +192,7 @@ private func expect<T: Error & Equatable>(
 
     let broken = Data("{\"formatVersion\":".utf8)
     try broken.write(to: futureURL)
-    expect(PackageError.malformedManifest("manifest.json is not JSON with a formatVersion.")) {
+    expect(PackageError.notAPackage(folder.path)) {
         _ = try ProjectPackage.open(at: folder)
     }
     #expect(try Data(contentsOf: futureURL) == broken)

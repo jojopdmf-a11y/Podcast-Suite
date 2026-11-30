@@ -19,7 +19,7 @@ public struct DepotRenameOutcome: Equatable, Sendable {
 }
 
 extension ProjectPackage {
-    /// Changes the manifest display name only. The depot file, its path, and its id stay put.
+    /// Changes the name shown in the project list only. The depot file, its path, and its id stay put.
     /// An empty name, or one that contains `/` or `:`, leaves the old name in place.
     public func renameDisplayName(id: String, to raw: String) throws -> DepotRenameOutcome {
         guard let index = manifest.assets.firstIndex(where: { $0.id == id }) else {

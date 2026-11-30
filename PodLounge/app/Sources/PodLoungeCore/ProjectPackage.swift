@@ -1,7 +1,9 @@
 import Foundation
 
-/// A `.podlounge` folder. Manifest writes are atomic. Depot audio is copied
-/// on import and is not rewritten by Save Project.
+/// A `.podlounge` folder. The project info file is `<folder name>.json`,
+/// written atomically. Older packages that still have `manifest.json` open
+/// unchanged; Save writes the new name, checks it, then removes the old file.
+/// Depot audio is copied on import and is not rewritten by Save Project.
 ///
 /// Not thread-safe. Call it from one actor (the app uses the main actor).
 public final class ProjectPackage {
@@ -10,8 +12,17 @@ public final class ProjectPackage {
     public private(set) var missingAssetIDs: Set<String>
     public private(set) var mismatchedAssetIDs: Set<String>
 
+    /// Root file this project was read from (`Show.json`, `manifest.json`, or a
+    /// leftover name after a Finder rename). Save removes it only after the new
+    /// name is written and verified, and only when the names differ.
+    var loadedInfoFileName: String?
+
     /// Test seam. When set, the next `save()` throws before touching disk.
     var failNextSaveForTesting = false
+    /// Test seam. The next `save()` writes the new info file, then fails before
+    /// deleting the file it was loaded from. The new file is removed again so
+    /// the old one stays the copy Open will use.
+    var failNextInfoVerificationForTesting = false
     /// Test seam. The next Stripper group import fails after its copies, then deletes them.
     var failStripperImportAfterStagingForTesting = false
 
@@ -19,16 +30,24 @@ public final class ProjectPackage {
         rootURL: URL,
         manifest: ProjectManifest,
         missingAssetIDs: Set<String>,
-        mismatchedAssetIDs: Set<String>
+        mismatchedAssetIDs: Set<String>,
+        loadedInfoFileName: String? = nil
     ) {
         self.rootURL = rootURL
         self.manifest = manifest
         self.missingAssetIDs = missingAssetIDs
         self.mismatchedAssetIDs = mismatchedAssetIDs
+        self.loadedInfoFileName = loadedInfoFileName
     }
 
+    /// The project info file on disk. After Open this is the file that was read
+    /// (`<Name>.json`, legacy `manifest.json`, or a leftover name). After Save
+    /// it is `<folder name>.json`.
     public var manifestURL: URL {
-        rootURL.appendingPathComponent(PackageLayout.manifestFileName)
+        if let loadedInfoFileName {
+            return rootURL.appendingPathComponent(loadedInfoFileName)
+        }
+        return rootURL.appendingPathComponent(PackageLayout.infoFileName(forPackage: rootURL))
     }
 
     public static let nestedProjectMessage = "You can't save a project inside another project. Pick a different folder."
@@ -72,18 +91,21 @@ public final class ProjectPackage {
         }
     }
 
+    /// Reads the project. Does not write, rename, or delete anything.
     public static func open(at url: URL) throws -> ProjectPackage {
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw PackageError.notAPackage(url.path)
         }
-        let manifestURL = url.appendingPathComponent(PackageLayout.manifestFileName)
+        guard let infoURL = resolveInfoFile(in: url) else {
+            throw PackageError.notAPackage(url.path)
+        }
         let data: Data
         do {
-            data = try Data(contentsOf: manifestURL)
+            data = try Data(contentsOf: infoURL)
         } catch {
-            throw PackageError.malformedManifest("manifest.json is missing or unreadable.")
+            throw PackageError.notAPackage(url.path)
         }
         var manifest = try decodeManifest(data)
         for workspace in WorkspaceID.allCases where manifest.workspaceSettings[workspace.rawValue] == nil {
@@ -95,11 +117,14 @@ public final class ProjectPackage {
             rootURL: url,
             manifest: manifest,
             missingAssetIDs: health.missing,
-            mismatchedAssetIDs: health.mismatched
+            mismatchedAssetIDs: health.mismatched,
+            loadedInfoFileName: infoURL.lastPathComponent
         )
     }
 
     /// Walks up from a picked file or folder to the project that contains it.
+    /// A folder counts only when its own root has a Lounge info file. Files
+    /// inside `depot`, `workspaces`, or `recovery` are never that file.
     public static func locateRoot(from picked: URL) -> URL? {
         let fm = FileManager.default
         var current = picked.standardizedFileURL
@@ -108,8 +133,7 @@ public final class ProjectPackage {
             current = current.deletingLastPathComponent()
         }
         for _ in 0..<6 {
-            let manifest = current.appendingPathComponent(PackageLayout.manifestFileName)
-            if fm.fileExists(atPath: manifest.path) {
+            if !isReservedPackageChild(current), resolveInfoFile(in: current) != nil {
                 return current
             }
             let parent = current.deletingLastPathComponent()
@@ -126,7 +150,10 @@ public final class ProjectPackage {
         return url.appendingPathExtension(PackageLayout.pathExtension)
     }
 
-    /// Writes `manifest.json` via temp file + rename. Does not touch depot bytes.
+    /// Writes `<Name>.json` via temp file + rename, reads it back, and only then
+    /// removes the previous root info file when that name was different
+    /// (`manifest.json`, or a leftover name after a Finder rename).
+    /// Does not touch depot, recovery, workspaces, or any other JSON file.
     public func save() throws {
         try rejectNestedWrite()
         if failNextSaveForTesting {
@@ -136,16 +163,39 @@ public final class ProjectPackage {
         manifest.formatVersion = PackageLayout.formatVersion
         manifest.modifiedAt = Date()
         let data = try Self.encode(manifest)
+        let targetName = PackageLayout.infoFileName(forPackage: rootURL)
+        let targetURL = rootURL.appendingPathComponent(targetName)
         do {
-            try AtomicFile.write(data, to: manifestURL)
+            try AtomicFile.write(data, to: targetURL)
         } catch let error as PackageError {
             throw error
         } catch {
             throw PackageError.atomicWriteFailed(error.localizedDescription)
         }
+        if failNextInfoVerificationForTesting {
+            failNextInfoVerificationForTesting = false
+            discardUnverifiedInfoFile(named: targetName)
+            throw PackageError.atomicWriteFailed("Simulated save failure.")
+        }
+        do {
+            let written = try Data(contentsOf: targetURL)
+            let decoded = try Self.decodeManifest(written)
+            guard decoded.formatVersion == manifest.formatVersion else {
+                throw PackageError.atomicWriteFailed("The saved project file could not be read back.")
+            }
+        } catch let error as PackageError {
+            discardUnverifiedInfoFile(named: targetName)
+            throw error
+        } catch {
+            discardUnverifiedInfoFile(named: targetName)
+            throw PackageError.atomicWriteFailed(error.localizedDescription)
+        }
+        try removeReplacedInfoFile(keeping: targetName)
+        loadedInfoFileName = targetName
     }
 
-    /// Copies the folder once, then writes the in-memory manifest on the copy only.
+    /// Copies the folder once, then writes `<NewName>.json` on the copy only.
+    /// The original package is left as it was.
     public func saveAs(to destination: URL) throws -> ProjectPackage {
         let fm = FileManager.default
         let dest = destination.standardizedFileURL
@@ -168,7 +218,8 @@ public final class ProjectPackage {
             rootURL: dest,
             manifest: manifest,
             missingAssetIDs: missingAssetIDs,
-            mismatchedAssetIDs: mismatchedAssetIDs
+            mismatchedAssetIDs: mismatchedAssetIDs,
+            loadedInfoFileName: loadedInfoFileName
         )
         do {
             try copy.save()
@@ -183,7 +234,7 @@ public final class ProjectPackage {
     /// stored file name is the sanitized display name plus the file extension,
     /// with " 2", " 3", … when that name is already used (case-insensitive).
     /// Existing relative paths are never renamed. The source file is only read.
-    /// On any failure the manifest file and the in-memory asset list are left
+    /// On any failure the project file and the in-memory asset list are left
     /// as they were.
     @discardableResult
     public func importMedia(
@@ -291,7 +342,8 @@ public final class ProjectPackage {
     }
 
     /// Copies the stored depot file to `destination` byte for byte.
-    /// Does not rewrite the project, the manifest, or the depot original.
+    /// Does not rewrite the project info file or the depot original.
+    /// The scratch file is `.podlounge-export-…` and is not a project file.
     public func exportCopy(of asset: DepotAsset, to destination: URL) throws {
         let source = try resolvedURL(for: asset)
         let fm = FileManager.default
@@ -465,9 +517,9 @@ public final class ProjectPackage {
         }
     }
 
-    /// Removes an asset from the project: the manifest is saved without it,
+    /// Removes an asset from the project: the project file is saved without it,
     /// then its copy inside the depot is deleted. Files outside the project
-    /// (the user's originals) are never touched. If the manifest save fails,
+    /// (the user's originals) are never touched. If that save fails,
     /// nothing changes on disk or in memory.
     public func removeAsset(id: String) throws {
         guard let index = manifest.assets.firstIndex(where: { $0.id == id }) else {
@@ -514,6 +566,111 @@ public final class ProjectPackage {
         mismatchedAssetIDs = health.mismatched
     }
 
+    // MARK: - Info file
+
+    /// Package-root JSON only. Order: name-matched file, then `manifest.json`,
+    /// then exactly one other root JSON that has `formatVersion`. Never looks
+    /// in `depot`, `recovery`, or `workspaces`.
+    static func resolveInfoFile(in root: URL) -> URL? {
+        let files = rootJSONFiles(in: root)
+        let matchedName = PackageLayout.infoFileName(forPackage: root)
+        let legacyName = PackageLayout.manifestFileName
+        if let matched = files.first(where: { sameFileName($0.lastPathComponent, matchedName) }),
+           fileHasFormatVersion(matched) {
+            return matched
+        }
+        if let legacy = files.first(where: { sameFileName($0.lastPathComponent, legacyName) }),
+           !sameFileName(legacyName, matchedName),
+           fileHasFormatVersion(legacy) {
+            return legacy
+        }
+        let unknowns = files.filter {
+            !sameFileName($0.lastPathComponent, matchedName) && !sameFileName($0.lastPathComponent, legacyName)
+        }
+        let valid = unknowns.filter { fileHasFormatVersion($0) }
+        if valid.count == 1 {
+            return valid[0]
+        }
+        return nil
+    }
+
+    private static func rootJSONFiles(in root: URL) -> [URL] {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsSubdirectoryDescendants]
+        ) else {
+            return []
+        }
+        return urls.filter { url in
+            guard url.pathExtension.lowercased() == "json" else { return false }
+            var isDirectory: ObjCBool = false
+            // Symlinks to files count. Directories named "*.json" do not.
+            return fm.fileExists(atPath: url.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        }
+    }
+
+    private static func fileHasFormatVersion(_ url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url) else { return false }
+        let decoder = JSONDecoder()
+        return (try? decoder.decode(ManifestHeader.self, from: data)) != nil
+    }
+
+    /// `depot`, `workspaces`, and `recovery` (and the depot child folders) are
+    /// never a project root, so a JSON file inside them cannot win Open.
+    private static func isReservedPackageChild(_ url: URL) -> Bool {
+        let name = url.lastPathComponent.folding(
+            options: [.caseInsensitive],
+            locale: Locale(identifier: "en_US_POSIX")
+        )
+        switch name {
+        case "depot", "originals", "results", "workspaces", "recovery":
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func sameFileName(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            == rhs.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    /// Drops a new info file that did not verify, when it is not the file we loaded.
+    /// An in-place save keeps the file it just replaced.
+    private func discardUnverifiedInfoFile(named targetName: String) {
+        if let loadedInfoFileName, Self.sameFileName(loadedInfoFileName, targetName) {
+            return
+        }
+        let targetURL = rootURL.appendingPathComponent(targetName)
+        if FileManager.default.fileExists(atPath: targetURL.path) {
+            try? FileManager.default.removeItem(at: targetURL)
+        }
+    }
+
+    /// Removes the root file this project was loaded from, after the new name verified.
+    /// Does nothing when the names match, or when the paths are the same file.
+    private func removeReplacedInfoFile(keeping targetName: String) throws {
+        guard let previousName = loadedInfoFileName else { return }
+        if Self.sameFileName(previousName, targetName) { return }
+        let fm = FileManager.default
+        let previousURL = rootURL.appendingPathComponent(previousName)
+        let targetURL = rootURL.appendingPathComponent(targetName)
+        let previousPath = previousURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let targetPath = targetURL.standardizedFileURL.resolvingSymlinksInPath().path
+        if previousPath == targetPath { return }
+        let rootPath = rootURL.standardizedFileURL.resolvingSymlinksInPath().path
+        let parent = previousURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+        guard parent == rootPath else { return }
+        guard fm.fileExists(atPath: previousURL.path) else { return }
+        do {
+            try fm.removeItem(at: previousURL)
+        } catch {
+            throw PackageError.atomicWriteFailed("Could not finish saving this project (\(error.localizedDescription)).")
+        }
+    }
+
     // MARK: - Private
 
     private static func populate(at url: URL, name: String) throws -> ProjectPackage {
@@ -556,7 +713,7 @@ public final class ProjectPackage {
         do {
             header = try decoder.decode(ManifestHeader.self, from: data)
         } catch {
-            throw PackageError.malformedManifest("manifest.json is not JSON with a formatVersion.")
+            throw PackageError.malformedManifest("The project file is not JSON with a formatVersion.")
         }
         guard header.formatVersion == PackageLayout.formatVersion else {
             throw PackageError.unsupportedFormatVersion(
@@ -832,6 +989,7 @@ public final class ProjectPackage {
         guard fm.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             throw PackageError.operationFailed("Could not export a copy of that file.")
         }
+        // Scratch copy of the audio bytes only. Not the project info file.
         let temporary = directory.appendingPathComponent(".podlounge-export-\(UUID().uuidString)")
         do {
             try fm.copyItem(at: source, to: temporary)

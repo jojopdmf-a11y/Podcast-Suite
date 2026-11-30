@@ -177,7 +177,7 @@ struct DepotSidebar: View {
                 .font(.system(size: 11))
                 .foregroundStyle(LoungeTheme.danger)
         case .sizeMismatch:
-            Text("File size differs from the manifest. Save will not rewrite it.")
+            Text("File size differs from the project. Save will not rewrite it.")
                 .font(.system(size: 11))
                 .foregroundStyle(LoungeTheme.amber)
         }
