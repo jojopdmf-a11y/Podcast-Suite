@@ -1583,6 +1583,11 @@ final class MixerSession: ObservableObject {
             ch.eq = kept.eq
             ch.para = kept.para
             ch.deess = kept.deess
+            // A strip that was already on the desk keeps the De-Ess the user saved.
+            // A strip this import just added gets the Lounge default again after the rebuild.
+            if i >= startedVoices {
+                applyNewSpeakerDefaults(to: &ch)
+            }
             ch.voice = kept.voice
             ch.dspOrder = kept.dspOrder
             ch.inputChannel = kept.inputChannel

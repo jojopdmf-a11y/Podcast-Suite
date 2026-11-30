@@ -61,7 +61,7 @@ struct SelectedChannelPanel: View {
     }
 
     /// Does not set the window minimum. The strip bay does (job 6).
-    static let minimumHeight: CGFloat = 600
+    static let minimumHeight: CGFloat = DeckWaveformColumn.panelFloor
 
     /// Speaker and stereo strips. Double-click the name. The session stores it.
     private var canRename: Bool { true }

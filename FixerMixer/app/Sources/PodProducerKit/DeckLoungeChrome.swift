@@ -111,6 +111,35 @@ enum DeckWaveformColumn {
         let wave = max(0, room - bay)
         return (wave, bay)
     }
+
+    /// Lounge desk when the window is not tall enough for the full strip.
+    /// One track and All Tracks share the wave cap. The strip row never goes below `minimumBay`.
+    /// If that stack is taller than the room, `needsScroll` is true and the room scrolls.
+    struct LoungeFit: Equatable {
+        var wave: CGFloat
+        var row: CGFloat
+        var contentHeight: CGFloat
+        var needsScroll: Bool
+    }
+
+    /// About 28% of the room, and never taller than the one-track waveform.
+    static let loungeWaveFraction: CGFloat = 0.28
+    static let loungeWaveFloor: CGFloat = 64
+    /// Matches the selected-channel panel's shortest height, so that column is not the thing that overflows.
+    static let panelFloor: CGFloat = 600
+
+    static func loungeFit(viewport: CGFloat) -> LoungeFit {
+        let room = max(0, viewport)
+        let share = room * loungeWaveFraction
+        let wave = min(oneTrack, max(loungeWaveFloor, share))
+        let columnFloor = max(wave + spacing + minimumBay, panelFloor)
+        if columnFloor <= room + 0.5 {
+            let row = max(minimumBay, room - spacing - wave)
+            return LoungeFit(wave: wave, row: row, contentHeight: room, needsScroll: false)
+        }
+        let row = max(minimumBay, columnFloor - spacing - wave)
+        return LoungeFit(wave: wave, row: row, contentHeight: wave + spacing + row, needsScroll: true)
+    }
 }
 
 enum DeckColumnMetrics {

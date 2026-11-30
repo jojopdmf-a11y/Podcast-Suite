@@ -213,3 +213,133 @@ import Testing
     #expect(capped.bay + 0.1 >= DeckWaveformColumn.minimumBay)
     #expect(capped.wave + capped.bay <= 720)
 }
+
+@Test func shortLoungeRoomCapsTheWaveAndScrollsTheStrips() {
+    let tall = DeckWaveformColumn.loungeFit(viewport: 980)
+    #expect(tall.needsScroll == false)
+    #expect(tall.wave == DeckWaveformColumn.oneTrack)
+    #expect(tall.wave <= 980 * DeckWaveformColumn.loungeWaveFraction + 0.01)
+    #expect(abs(tall.contentHeight - 980) < 0.01)
+    #expect(tall.row >= DeckWaveformColumn.minimumBay)
+
+    // About the desk area in a 1280×800 Lounge window, under the headers.
+    let laptop = DeckWaveformColumn.loungeFit(viewport: 640)
+    #expect(laptop.needsScroll)
+    #expect(laptop.wave == DeckWaveformColumn.oneTrack)
+    #expect(laptop.row >= DeckWaveformColumn.minimumBay)
+    #expect(laptop.contentHeight > 640)
+
+    let tight = DeckWaveformColumn.loungeFit(viewport: 400)
+    #expect(tight.needsScroll)
+    #expect(tight.wave < DeckWaveformColumn.oneTrack)
+    #expect(abs(tight.wave - 400 * DeckWaveformColumn.loungeWaveFraction) < 0.01)
+    #expect(tight.row >= DeckWaveformColumn.minimumBay)
+
+    // One track and All Tracks call this same fit.
+    #expect(DeckWaveformColumn.loungeFit(viewport: 400) == tight)
+
+    let maximized = DeckWaveformColumn.loungeFit(viewport: 1100)
+    #expect(maximized.needsScroll == false)
+    #expect(maximized.wave == DeckWaveformColumn.oneTrack)
+}
+
+@Test @MainActor func laterSpeakerStripsInTheLoungeAlsoStartWithDeEssOn() throws {
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("deess-paths-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    func mono(_ name: String) throws -> URL {
+        let url = scratch.appendingPathComponent(name)
+        try WAVIO.write(
+            url: url,
+            buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.1, count: 4_800))
+        )
+        return url
+    }
+
+    let host = try mono("host.wav")
+    let guest = try mono("guest.wav")
+    let third = try mono("third.wav")
+
+    let standalone = MixerSession()
+    standalone.importAudioFiles([host, guest], append: false)
+    #expect(standalone.voices.count == 2)
+    #expect(standalone.voices.allSatisfy { $0.deess.bypass })
+
+    let lounge = MixerSession()
+    lounge.deEssEngagedOnNewStrips = true
+    lounge.importAudioFiles([host, guest], append: false)
+    #expect(lounge.voices.count == 2)
+    #expect(lounge.voices.allSatisfy { $0.deess.bypass == false })
+
+    lounge.voices[0].deess.bypass = true
+    lounge.importAudioFiles([third], append: true)
+    #expect(lounge.voices.count == 3)
+    #expect(lounge.voices[0].deess.bypass)
+    #expect(lounge.voices[1].deess.bypass == false)
+    #expect(lounge.voices[2].deess.bypass == false)
+
+    let folder = scratch.appendingPathComponent("speakers", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for name in ["Speaker_1.wav", "Speaker_2.wav"] {
+        try WAVIO.write(
+            url: folder.appendingPathComponent(name),
+            buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.1, count: 4_800))
+        )
+    }
+    let fromStrip = MixerSession()
+    fromStrip.deEssEngagedOnNewStrips = true
+    fromStrip.loadStripperFolder(folder)
+    #expect(fromStrip.voices.count == 2)
+    #expect(fromStrip.voices.allSatisfy { $0.deess.bypass == false })
+
+    let model = ProducerLoungeModel()
+    model.session.newTrack()
+    model.session.newTrack()
+    #expect(model.session.voices.count == 2)
+    #expect(model.session.voices.allSatisfy { $0.deess.bypass == false })
+    model.session.voices[0].inputChannel = 0
+    let order = model.session.displayChannelOrder
+    model.session.moveChannel(fromID: order[1], toID: order[0])
+    #expect(model.session.voices.allSatisfy { $0.deess.bypass == false })
+
+    model.session.voices[1].deess.bypass = true
+    let saved = model.captureDocument()
+    let restored = ProducerLoungeModel()
+    restored.restore(document: saved) { _ in nil }
+    let keptOn = restored.session.voices.first { $0.speakerNumber == 1 }
+    let keptOff = restored.session.voices.first { $0.speakerNumber == 2 }
+    #expect(keptOn?.deess.bypass == false)
+    #expect(keptOff?.deess.bypass == true)
+
+    let old = MixerSession()
+    old.newTrack()
+    old.newTrack()
+    #expect(old.voices.allSatisfy { $0.deess.bypass })
+    let opened = ProducerLoungeModel()
+    opened.restore(document: old.producerDocument()) { _ in nil }
+    #expect(opened.session.voices.count == 2)
+    #expect(opened.session.voices.allSatisfy { $0.deess.bypass })
+
+    let dropped = ProducerLoungeModel()
+    dropped.importDepotFiles(
+        [ProducerDepotFile(url: host, assetID: "host", displayName: "Host")],
+        append: false
+    )
+    #expect(dropped.session.voices.count == 1)
+    #expect(dropped.session.voices[0].deess.bypass == false)
+    dropped.setRecordingForTest(true)
+    dropped.importDepotFiles(
+        [ProducerDepotFile(url: guest, assetID: "guest", displayName: "Guest")],
+        append: true
+    )
+    #expect(dropped.session.voices.count == 1)
+    dropped.setRecordingForTest(false)
+    dropped.importDepotFiles(
+        [ProducerDepotFile(url: guest, assetID: "guest", displayName: "Guest")],
+        append: true
+    )
+    #expect(dropped.session.voices.count == 2)
+    #expect(dropped.session.voices[1].deess.bypass == false)
+}

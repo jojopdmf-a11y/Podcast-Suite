@@ -403,7 +403,7 @@ struct WorkspaceCard: View {
             TheCutCardArt()
         } else {
             ZStack {
-                Color.black.opacity(0.35)
+                HomeCardLetterbox.color
                 Text("Screenshot is missing from the app bundle.")
                     .font(.system(size: 12))
                     .foregroundStyle(LoungeTheme.textDim)
@@ -414,6 +414,11 @@ struct WorkspaceCard: View {
     }
 }
 
+/// Same dark fill behind every home-card picture, including the bars when the card is not the picture's shape.
+enum HomeCardLetterbox {
+    static let color = Color(red: 0.03, green: 0.06, blue: 0.09)
+}
+
 /// Drawn timeline thumbnail. Shown for TheCut until trimmer-card.png is in the app bundle.
 struct TheCutCardArt: View {
     var body: some View {
@@ -421,7 +426,7 @@ struct TheCutCardArt: View {
             let panel = CGRect(x: 0, y: 0, width: size.width, height: size.height)
             context.fill(
                 Path(roundedRect: panel, cornerRadius: 8),
-                with: .color(Color(red: 0.03, green: 0.06, blue: 0.09))
+                with: .color(HomeCardLetterbox.color)
             )
             let laneHeight = size.height / 3
             for index in 0..<3 {
@@ -456,12 +461,18 @@ struct ScreenshotCardBody: View {
     let image: NSImage
 
     var body: some View {
-        Image(nsImage: image)
-            .resizable()
-            .scaledToFill()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .contentShape(Rectangle())
-            .accessibilityHidden(true)
+        GeometryReader { geo in
+            let fit = CardScreenshotFit.fittedRect(image: image.size, in: geo.size)
+            ZStack(alignment: .topLeading) {
+                HomeCardLetterbox.color
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: max(0, fit.width), height: max(0, fit.height))
+                    .offset(x: fit.minX, y: fit.minY)
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
     }
 }

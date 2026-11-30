@@ -770,12 +770,27 @@ final class ProjectSession: ObservableObject {
 
     func addSelectedDepotToFixer() {
         guard !navigationLocked else { return }
+        guard let id = selectedAssetID else {
+            alertMessage = "Select a file in TheValet to add."
+            return
+        }
+        importValetAsset(id)
+    }
+
+    /// Dropped Valet row. Same add as Add Selected, for this file rather than the selection.
+    func addDepotAssetToFixer(_ assetID: String) {
+        guard !navigationLocked else { return }
+        guard DeckDepotDrop.canAdd(assetID: assetID, isRecording: false) else { return }
+        importValetAsset(assetID)
+    }
+
+    private func importValetAsset(_ assetID: String) {
         guard let package else {
             alertMessage = "Create or open a project before adding audio."
             return
         }
-        guard let id = selectedAssetID, let asset = assets.first(where: { $0.id == id }) else {
-            alertMessage = "Select a file in TheValet to add."
+        guard let asset = assets.first(where: { $0.id == assetID }) else {
+            alertMessage = "That file is missing from TheValet."
             return
         }
         guard health(of: asset) == .present, let url = try? package.resolvedURL(for: asset) else {

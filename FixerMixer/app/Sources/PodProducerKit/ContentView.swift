@@ -71,7 +71,7 @@ struct ContentView: View {
             minWidth: 960,
             idealWidth: 1100,
             maxWidth: .infinity,
-            minHeight: Self.minimumContentHeight,
+            minHeight: session.capAllTracksWaveform ? 240 : Self.minimumContentHeight,
             idealHeight: 820,
             maxHeight: .infinity,
             alignment: .top
@@ -283,8 +283,51 @@ struct ContentView: View {
     }
 
     private var openDesk: some View {
-        sessionDesk
-            .frame(maxWidth: .infinity, minHeight: SelectedChannelPanel.minimumHeight, maxHeight: .infinity)
+        Group {
+            if session.capAllTracksWaveform {
+                loungeScrollingDesk
+            } else {
+                sessionDesk
+                    .frame(maxWidth: .infinity, minHeight: SelectedChannelPanel.minimumHeight, maxHeight: .infinity)
+            }
+        }
+    }
+
+    /// The waveform stays short. If the strips still do not fit, this room scrolls
+    /// so the faders, meters, and inserts can be reached.
+    private var loungeScrollingDesk: some View {
+        GeometryReader { geo in
+            let fit = DeckWaveformColumn.loungeFit(viewport: geo.size.height)
+            ScrollView(.vertical, showsIndicators: fit.needsScroll) {
+                fittedSessionDesk(fit)
+                    .frame(width: max(0, geo.size.width))
+                    .frame(minHeight: max(geo.size.height, fit.contentHeight), alignment: .top)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: max(0, geo.size.width), height: max(0, geo.size.height))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func fittedSessionDesk(_ fit: DeckWaveformColumn.LoungeFit) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: Self.stripColumnSpacing) {
+                waveformSlot(height: fit.wave)
+                stripBay
+                    .frame(maxWidth: .infinity)
+                    .frame(height: fit.row)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            if dspPanelVisible {
+                selectedChannelPane
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+
+            masterStrip
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var loungeHeader: some View {
@@ -597,7 +640,7 @@ struct ContentView: View {
         let pane = waveformPane
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: height)
-        if session.capAllTracksWaveform, showAllWaveforms {
+        if session.capAllTracksWaveform {
             pane.clipped()
         } else {
             pane

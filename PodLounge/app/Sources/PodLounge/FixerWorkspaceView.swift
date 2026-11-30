@@ -6,6 +6,7 @@ import SwiftUI
 struct FixerWorkspaceView: View {
     @EnvironmentObject private var session: ProjectSession
     @State private var showNotes = false
+    @State private var valetDropHover = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -34,8 +35,38 @@ struct FixerWorkspaceView: View {
             .padding(.top, 8)
             .padding(.bottom, 2)
 
-            ProducerDeskView(model: session.fixer)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                ProducerDeskView(model: session.fixer)
+                DeckDepotDropCatcher(
+                    enabled: session.navigationLocked == false,
+                    onHover: { valetDropHover = $0 },
+                    onDrop: { assetID in
+                        guard DeckDepotDrop.canAdd(assetID: assetID, isRecording: session.navigationLocked) else {
+                            return false
+                        }
+                        session.addDepotAssetToFixer(assetID)
+                        return true
+                    }
+                )
+                .allowsHitTesting(false)
+                if valetDropHover {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LoungeTheme.cyan.opacity(0.14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(LoungeTheme.cyan, lineWidth: 3)
+                        )
+                        .overlay {
+                            Text("Drop to add")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(LoungeTheme.cyan)
+                        }
+                        .padding(8)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("decks.dropHighlight")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .sheet(isPresented: $showNotes) {
