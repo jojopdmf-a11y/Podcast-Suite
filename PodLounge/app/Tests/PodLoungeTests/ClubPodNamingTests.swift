@@ -2,7 +2,7 @@ import Testing
 @testable import PodLoungeCore
 
 @Test func clubPodNamesKeepLoungeAsTheHub() {
-    #expect(ClubPodNaming.product == "ClubPod")
+    #expect(ClubPodNaming.product == "PodParlor")
     #expect(ClubPodNaming.hubScreenTitle == "Lounge")
     #expect(ClubPodNaming.hubScreenTitle != ClubPodNaming.product)
 
@@ -25,4 +25,10 @@ import Testing
     #expect(WorkspaceID.stripper.depotSide == .trailing)
     #expect(WorkspaceID.fixer.depotSide == .trailing)
     #expect(WorkspaceID.limiter.depotSide == .trailing)
+
+    #expect(WorkspaceID.stripper.screenshotResourceName == "stripper-card")
+    #expect(WorkspaceID.fixer.screenshotResourceName == "fixer-card")
+    #expect(WorkspaceID.trimmer.screenshotResourceName == "trimmer-card")
+    #expect(WorkspaceID.limiter.screenshotResourceName == "limiter-card")
+    #expect(LoungeHomeLayout.headingBand == 0)
 }

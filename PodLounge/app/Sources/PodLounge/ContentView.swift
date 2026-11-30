@@ -109,7 +109,7 @@ struct ContentView: View {
             Button("Third-Party Notices") { session.showThirdPartyNotices = true }
             Button("OK", role: .cancel) {}
         } message: {
-            Text("\(ClubPodNaming.product). Lounge is the hub for TheStrip, TheDecks, TheCut, and TheRoof. TheStrip splits the file selected in TheValet into speaker tracks and music. TheDecks records and mixes. TheCut edits the finished episode and can save a new mix for TheRoof. TheRoof levels the file selected in TheValet and can save a new result. The first time TheDecks records, macOS asks Lounge for the microphone.")
+            Text("\(ClubPodNaming.product). The Lounge is the hub for TheStrip, TheDecks, TheCut, and TheRoof.")
         }
         .alert("Third-Party Notices", isPresented: noticesIsPresented) {
             Button("Show LGPL Text") { LAMENotice.openCopying() }
@@ -127,7 +127,7 @@ struct ContentView: View {
             Button("Discard Changes", role: .destructive) { session.discardAndContinue() }
             Button("Cancel", role: .cancel) { session.cancelPending() }
         } message: {
-            Text("Save Project writes the manifest, TheCut edits, TheRoof settings, and the TheDecks session. It does not rewrite TheValet audio.")
+            Text("Save Project writes this project's settings and edits. It does not copy TheValet audio again.")
         }
     }
 
@@ -169,7 +169,7 @@ struct ContentView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 16) {
             HStack(spacing: 10) {
-                Text("C")
+                Text("P")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(Color(red: 0.03, green: 0.08, blue: 0.10))
                     .frame(width: 32, height: 32)
@@ -290,21 +290,6 @@ struct LoungeHomeView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
                 .frame(width: canvas.width, height: canvas.height)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("WORKSPACES")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(LoungeTheme.textDim)
-                Text("Click a card to fill this window. Return to the Lounge to switch. Any order.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(LoungeTheme.textDim)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .padding(.horizontal, LoungeHomeLayout.contentPadding)
-            .padding(.top, LoungeHomeLayout.contentPadding)
-            .accessibilityIdentifier("lounge.workspacesHeading")
-
             homeCard(layout, index: 0)
             homeCard(layout, index: 1)
             homeCard(layout, index: 2)
@@ -334,30 +319,20 @@ struct WorkspaceCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        RoomTitleText(workspace: workspace, size: 22)
-                        Text(workspace.subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(LoungeTheme.textDim)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .layoutPriority(1)
-                    Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    RoomTitleText(workspace: workspace, size: 20)
+                    Text(workspace.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(LoungeTheme.textDim)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 cardBody
-                    .layoutPriority(-1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text("Open workspace  →")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LoungeTheme.cyan)
-                    .lineLimit(1)
-                    .layoutPriority(1)
             }
-            .padding(12)
+            .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .loungePanel(stroke: LoungeTheme.cyan.opacity(0.7))
         }
@@ -368,15 +343,24 @@ struct WorkspaceCard: View {
 
     @ViewBuilder
     private var cardBody: some View {
-        if workspace == .trimmer {
+        if let name = workspace.screenshotResourceName, let image = CardArt.image(named: name) {
+            ScreenshotCardBody(image: image)
+        } else if workspace == .trimmer {
             TheCutCardArt()
-        } else if let name = workspace.screenshotResourceName {
-            ScreenshotCardBody(name: name)
+        } else {
+            ZStack {
+                Color.black.opacity(0.35)
+                Text("Screenshot is missing from the app bundle.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(LoungeTheme.textDim)
+                    .multilineTextAlignment(.center)
+                    .padding()
+            }
         }
     }
 }
 
-/// Drawn timeline thumbnail. TheCut has no product screenshot.
+/// Drawn timeline thumbnail. Shown for TheCut until trimmer-card.png is in the app bundle.
 struct TheCutCardArt: View {
     var body: some View {
         Canvas { context, size in
@@ -415,23 +399,17 @@ struct TheCutCardArt: View {
 }
 
 struct ScreenshotCardBody: View {
-    let name: String
+    let image: NSImage
 
     var body: some View {
-        if let image = CardArt.image(named: name) {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ZStack {
-                Color.black.opacity(0.35)
-                Text("Screenshot is missing from the app bundle.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(LoungeTheme.textDim)
-                    .multilineTextAlignment(.center)
-                    .padding()
+        Color.clear
+            .overlay {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
             }
-        }
+            .clipped()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityHidden(true)
     }
 }

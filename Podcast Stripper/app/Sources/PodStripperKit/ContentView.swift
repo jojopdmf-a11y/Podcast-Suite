@@ -104,7 +104,7 @@ public struct StripperRootView: View {
             }
         }
         .sheet(isPresented: $showAbout) {
-            AboutStripperView()
+            AboutStripperView(suiteName: model.suiteName)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showStripperAbout)) { _ in
             showAbout = true

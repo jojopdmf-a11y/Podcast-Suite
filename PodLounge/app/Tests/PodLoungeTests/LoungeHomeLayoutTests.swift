@@ -6,7 +6,7 @@ import Testing
     #expect(WorkspaceID.allCases == [.stripper, .fixer, .trimmer, .limiter])
 
     // Home area when the window content is about 1024×576 and the depot
-    // uses its default width. The heading band sits above the four cards.
+    // uses its default width. The four cards fill that area.
     let withDepot = CGSize(width: 1024 - 332, height: 576 - 80)
     let layout = LoungeHomeLayout.fitting(withDepot)
     #expect(layout.needsScroll == false)
@@ -23,6 +23,7 @@ import Testing
     #expect(roof.x == decks.x)
     #expect(cut.y == roof.y)
     #expect(cut.y > strip.y)
+    #expect(strip.y == LoungeHomeLayout.contentPadding)
 
     let withoutDepot = LoungeHomeLayout.fitting(CGSize(width: 1024, height: 576 - 80))
     #expect(withoutDepot.needsScroll == false)

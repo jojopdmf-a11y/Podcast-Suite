@@ -18,14 +18,7 @@ struct LimiterWorkspaceView: View {
                     .buttonStyle(LoungeButtonStyle())
                     .disabled(session.navigationLocked)
                     .accessibilityIdentifier("lounge.back")
-                VStack(alignment: .leading, spacing: 1) {
-                    RoomTitleText(workspace: .limiter, size: 18)
-                    Text("The file selected in TheValet is the source. Pick another in the list without leaving. Back to Lounge stops playback.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                }
+                RoomTitleText(workspace: .limiter, size: 18)
                 Spacer(minLength: 8)
             }
             .padding(.horizontal, 12)
@@ -43,7 +36,8 @@ struct LimiterWorkspaceView: View {
                     },
                     onControlsChanged: syncControls,
                     onPlaybackWillStart: { session.stopDepotPlayback() },
-                    belowOutput: chapterSidecar.isEmpty ? nil : AnyView(chapterCard)
+                    belowOutput: chapterSidecar.isEmpty ? nil : AnyView(chapterCard),
+                    suiteName: ClubPodNaming.product
                 )
             .padding(.horizontal, 8)
             .padding(.bottom, 8)

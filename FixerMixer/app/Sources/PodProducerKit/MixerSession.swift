@@ -484,6 +484,8 @@ final class MixerSession: ObservableObject {
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.
     var permissionAppName = "TheDecks"
+    /// Suite name in that same sentence. Standalone stays ClubPod. Lounge passes its own.
+    var permissionSuiteName = "ClubPod"
     var microphoneAccess = MicrophoneAccess.live
     /// True while the denied-mic status should offer the Settings button.
     @Published var microphoneSettingsVisible = false
@@ -2145,7 +2147,11 @@ final class MixerSession: ObservableObject {
     }
 
     private func authorizeMicrophone(_ proceed: @escaping (Bool) -> Void) {
-        switch MicrophoneGate.decide(status: microphoneAccess.status(), appName: permissionAppName) {
+        switch MicrophoneGate.decide(
+            status: microphoneAccess.status(),
+            appName: permissionAppName,
+            suiteName: permissionSuiteName
+        ) {
         case .proceed:
             microphoneSettingsVisible = false
             proceed(true)
@@ -2161,7 +2167,10 @@ final class MixerSession: ObservableObject {
                         proceed(true)
                     } else {
                         self.microphoneSettingsVisible = true
-                        self.status = DeckStatusCopy.microphoneDenied(appName: self.permissionAppName)
+                        self.status = DeckStatusCopy.microphoneDenied(
+                            appName: self.permissionAppName,
+                            suiteName: self.permissionSuiteName
+                        )
                     }
                 }
             }
@@ -2169,7 +2178,7 @@ final class MixerSession: ObservableObject {
     }
 
     private func microphoneDeniedStatus() -> String {
-        DeckStatusCopy.microphoneDenied(appName: permissionAppName)
+        DeckStatusCopy.microphoneDenied(appName: permissionAppName, suiteName: permissionSuiteName)
     }
 }
 
@@ -2210,14 +2219,14 @@ enum MicrophoneGate: Equatable {
     case request
     case denied(String)
 
-    static func decide(status: AVAuthorizationStatus, appName: String) -> MicrophoneGate {
+    static func decide(status: AVAuthorizationStatus, appName: String, suiteName: String = "ClubPod") -> MicrophoneGate {
         switch status {
         case .authorized:
             return .proceed
         case .notDetermined:
             return .request
         case .denied, .restricted:
-            return .denied(DeckStatusCopy.microphoneDenied(appName: appName))
+            return .denied(DeckStatusCopy.microphoneDenied(appName: appName, suiteName: suiteName))
         @unknown default:
             return .request
         }

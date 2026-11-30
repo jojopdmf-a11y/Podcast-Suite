@@ -54,4 +54,6 @@ import Testing
 
 @Test func theRoofAboutNamesClubPod() {
     #expect(CougarCalcBrand.suiteName == "ClubPod")
+    #expect(CougarCalcBrand.partOfLine() == "Part of ClubPod")
+    #expect(CougarCalcBrand.partOfLine(suiteName: "PodParlor") == "Part of PodParlor")
 }

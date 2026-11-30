@@ -3,9 +3,9 @@ import Foundation
 
 /// Four equal home-card cells. Order is TheStrip, TheDecks, TheCut, TheRoof.
 ///
-/// The cells fill `size` under a short heading band. When a cell would be
-/// smaller than the floor, `needsScroll` is true and the cells keep that floor
-/// so a short window can scroll instead of crushing the title and the link.
+/// The cells fill `size`. When a cell would be smaller than the floor,
+/// `needsScroll` is true and the cells keep that floor so a short window
+/// can scroll instead of crushing the cards.
 public struct LoungeHomeLayout: Equatable, Sendable {
     public struct Cell: Equatable, Sendable {
         public var x: CGFloat
@@ -22,7 +22,8 @@ public struct LoungeHomeLayout: Equatable, Sendable {
     }
 
     public static let contentPadding: CGFloat = 12
-    public static let headingBand: CGFloat = 52
+    /// Kept so older layout math still compiles. The home heading is gone, so this band is 0 and the cards use that height.
+    public static let headingBand: CGFloat = 0
     public static let gridSpacing: CGFloat = 10
     public static let minimumCellWidth: CGFloat = 140
     public static let minimumCellHeight: CGFloat = 112

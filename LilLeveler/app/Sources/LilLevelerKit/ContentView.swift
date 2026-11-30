@@ -46,6 +46,8 @@ public struct LevelerRootView: View {
     var onPlaybackWillStart: (() -> Void)?
     /// Lounge-only card under the export panel. The standalone app leaves this empty.
     var belowOutput: AnyView?
+    /// Lounge passes PodParlor. Omitted, the About line stays Part of ClubPod.
+    var suiteName: String?
 
     @State private var isDropTargeted = false
     @State private var showAbout = false
@@ -71,7 +73,8 @@ public struct LevelerRootView: View {
         onSaveToDepot: ((URL, String) async throws -> Void)? = nil,
         onControlsChanged: (() -> Void)? = nil,
         onPlaybackWillStart: (() -> Void)? = nil,
-        belowOutput: AnyView? = nil
+        belowOutput: AnyView? = nil,
+        suiteName: String? = nil
     ) {
         self.session = session
         self.mode = mode
@@ -82,6 +85,7 @@ public struct LevelerRootView: View {
         self.onControlsChanged = onControlsChanged
         self.onPlaybackWillStart = onPlaybackWillStart
         self.belowOutput = belowOutput
+        self.suiteName = suiteName
     }
 
     public var body: some View {
@@ -427,6 +431,7 @@ public struct LevelerRootView: View {
                     appName: "TheRoof",
                     tagline: "Final mix → platform loudness",
                     accent: LevelerTheme.cyan,
+                    suiteName: suiteName ?? CougarCalcBrand.suiteName,
                     onShowNotices: {
                         showAbout = false
                         showNotices = true

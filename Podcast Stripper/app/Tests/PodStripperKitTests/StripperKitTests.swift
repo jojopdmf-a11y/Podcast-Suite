@@ -3,6 +3,13 @@ import Foundation
 import Testing
 @testable import PodStripperKit
 
+@Test @MainActor func stripperAboutNamesTheSuiteItIsGiven() {
+    #expect(SpeakerModelCredit.partOfLine() == "Part of ClubPod")
+    #expect(SpeakerModelCredit.partOfLine(suiteName: "PodParlor") == "Part of PodParlor")
+    #expect(StripperLoungeModel(chrome: .standalone).suiteName == "ClubPod")
+    #expect(StripperLoungeModel(chrome: .lounge, suiteName: "PodParlor").suiteName == "PodParlor")
+}
+
 @Test func roomToneSliderSpeaksTheEngineValues() {
     #expect(RoomToneSetting.cliValue(for: 1) == "natural")
     #expect(RoomToneSetting.cliValue(for: 0) == "off")

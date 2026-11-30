@@ -5,6 +5,11 @@ import SwiftUI
 enum CougarCalcBrand {
     static let company = "CougarCalc"
     static let suiteName = "ClubPod"
+
+    /// On-screen suite line. Standalone keeps `suiteName`. Lounge passes its own.
+    static func partOfLine(suiteName: String = CougarCalcBrand.suiteName) -> String {
+        "Part of \(suiteName)"
+    }
     /// Update when the real domain is live.
     static let websiteURL = URL(string: "https://cougarcalc.com")!
     static let privacyURL = URL(string: "https://cougarcalc.com/privacy")!
@@ -39,6 +44,7 @@ struct AboutSupportPanel: View {
     var appName: String
     var tagline: String
     var accent: Color
+    var suiteName: String = CougarCalcBrand.suiteName
 
     private var badgeLetter: String {
         if appName.hasPrefix("The"), appName.count > 3 {
@@ -76,7 +82,7 @@ struct AboutSupportPanel: View {
             Divider().overlay(accent.opacity(0.25))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Part of \(CougarCalcBrand.suiteName)")
+                Text(CougarCalcBrand.partOfLine(suiteName: suiteName))
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(Color(red: 0.88, green: 0.94, blue: 0.96))
                 Text(CougarCalcBrand.copyrightLine)

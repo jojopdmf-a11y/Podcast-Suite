@@ -82,17 +82,17 @@ public enum PackageError: Error, Equatable, LocalizedError {
         case let .unsupportedFormatVersion(found, supported):
             "This project uses package format version \(found). Lounge opens version \(supported) only and left the folder unchanged."
         case let .malformedManifest(detail):
-            "The project manifest is malformed (\(detail)). Lounge left the folder unchanged."
+            "This project file is damaged (\(detail)). Lounge left the folder unchanged."
         case let .pathEscapesPackage(path):
             "The project points outside its folder (\(path)). Lounge left the folder unchanged."
         case let .importFailed(detail):
-            "Import failed (\(detail)). The project manifest was not changed."
+            "Import failed (\(detail)). The project was not changed."
         case let .notAPackage(path):
             "That folder is not a Lounge project (\(path))."
         case let .destinationExists(path):
             "A file or folder already exists there (\(path))."
         case let .atomicWriteFailed(detail):
-            "Could not save the project manifest (\(detail))."
+            "Could not save this project (\(detail))."
         case let .operationFailed(detail):
             detail
         }

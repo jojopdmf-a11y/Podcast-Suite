@@ -48,8 +48,8 @@ enum ProducerTrackControls {
 
 /// Status, progress, and the mic-denied sentence shown in the title row.
 public enum DeckStatusCopy {
-    public static func microphoneDenied(appName: String) -> String {
-        "ClubPod can't use the microphone. Turn on \(appName) in System Settings › Privacy & Security › Microphone."
+    public static func microphoneDenied(appName: String, suiteName: String = "ClubPod") -> String {
+        "\(suiteName) can't use the microphone. Turn on \(appName) in System Settings › Privacy & Security › Microphone."
     }
 
     public static func noInput(deviceName: String?) -> String {
@@ -271,10 +271,14 @@ public final class ProducerLoungeModel: ObservableObject {
     @Published public private(set) var microphoneSettingsVisible = false
     private var statusWatch: AnyCancellable?
 
-    public init() {
+    public let suiteName: String
+
+    public init(suiteName: String = "ClubPod") {
+        self.suiteName = suiteName
         let session = MixerSession()
         self.session = session
         session.permissionAppName = "Lounge"
+        session.permissionSuiteName = suiteName
         session.protectTakeUntilStop = true
         session.suppressExportReveal = true
         session.allowRemovingTracksWithAudio = true
@@ -398,7 +402,8 @@ public struct ProducerDeskView: View {
             chrome: .lounge,
             onAddSelectedDepot: { model.onAddSelected?() },
             onImportURLs: { urls in model.onImportURLs?(urls) },
-            splitTopBar: true
+            splitTopBar: true,
+            suiteName: model.suiteName
         )
     }
 }

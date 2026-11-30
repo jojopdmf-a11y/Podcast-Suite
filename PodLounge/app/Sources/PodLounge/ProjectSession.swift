@@ -42,7 +42,7 @@ final class ProjectSession: ObservableObject {
     var trimmerExportChoices = TrimmerExportChoices.standard
     /// Bumps when the mixer settings change so Save can light up.
     @Published private(set) var fixerRevision = 0
-    let fixer = ProducerLoungeModel()
+    let fixer = ProducerLoungeModel(suiteName: ClubPodNaming.product)
 
     var navigationLocked: Bool { limiterExporting || stripperRunning || fixerRecording || trimmerExporting }
 
@@ -644,10 +644,10 @@ final class ProjectSession: ObservableObject {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a .podlounge folder."
+        panel.message = "Choose a Lounge project."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let root = ProjectPackage.locateRoot(from: url) else {
-            alertMessage = "That folder does not contain a Lounge manifest.json."
+            alertMessage = "That folder is not a Lounge project."
             return
         }
         do {

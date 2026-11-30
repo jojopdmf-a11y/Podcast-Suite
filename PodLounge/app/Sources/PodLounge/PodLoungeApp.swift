@@ -30,8 +30,6 @@ struct PodLoungeApp: App {
                 Button("Save Project As…") { session.saveAs() }
                     .keyboardShortcut("S")
                     .disabled(session.package == nil || session.navigationLocked)
-                Button("Save Result") {}
-                    .disabled(true)
             }
             CommandGroup(after: .sidebar) {
                 Button("Back to Lounge") { session.leaveWorkspace() }

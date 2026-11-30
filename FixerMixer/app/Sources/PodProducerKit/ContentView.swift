@@ -9,6 +9,8 @@ struct ContentView: View {
     var onImportURLs: (([URL]) -> Void)? = nil
     /// Lounge groups playback over the waveform and track buttons over DSP. Standalone leaves this off.
     var splitTopBar: Bool = false
+    /// Lounge passes PodParlor. Standalone keeps ClubPod.
+    var suiteName: String = CougarCalcBrand.suiteName
     @State private var isDropTargeted = false
     @State private var spaceMonitor: Any?
     @State private var deskFocusMonitor: Any?
@@ -137,7 +139,8 @@ struct ContentView: View {
             AboutSupportPanel(
                 appName: DeckWordmark.joined,
                 tagline: "Record a strip, punch a cough, mix — still not an editor",
-                accent: MixerTheme.cyan
+                accent: MixerTheme.cyan,
+                suiteName: suiteName
             )
         }
         .sheet(isPresented: $showExport) {

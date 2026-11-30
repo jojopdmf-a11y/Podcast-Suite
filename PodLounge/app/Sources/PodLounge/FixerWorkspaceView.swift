@@ -16,11 +16,13 @@ struct FixerWorkspaceView: View {
                     .accessibilityIdentifier("lounge.back")
                 VStack(alignment: .leading, spacing: 1) {
                     RoomTitleText(workspace: .fixer, size: 18)
-                    Text("Add a file from TheValet, mix, and record. Stay here until Stop. Back to Lounge does not stop a take.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                    if session.fixerRecording {
+                        Text("Back to Lounge does not stop a take.")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(LoungeTheme.amber)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
                 }
                 Spacer(minLength: 8)
                 FixerStatusSlot(model: session.fixer)
