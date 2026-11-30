@@ -480,6 +480,12 @@ final class MixerSession: ObservableObject {
     var allowHidingDSP = false
     /// Lounge export starts with only the Complete 2-mix checked and writes into TheValet.
     var exportIntoValet = false
+    /// Lounge engages De-Ess on a new speaker strip. Standalone leaves the bypass default.
+    var deEssEngagedOnNewStrips = false
+    /// Lounge keeps All Tracks about as tall as one waveform so the strips stay on screen.
+    var capAllTracksWaveform = false
+    /// Lounge draws Add Selected in TheValet instead of on this desk.
+    var addSelectedLivesInValet = false
     /// Fires after a strip leaves the session so the Lounge can save TheDecks.
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.
@@ -619,6 +625,12 @@ final class MixerSession: ObservableObject {
         adoptInterfaceSampleRateIfEmpty()
     }
 
+    /// New speaker strips only. A saved mix still applies its own De-Ess bypass after this.
+    func applyNewSpeakerDefaults(to channel: inout ChannelStripState) {
+        guard deEssEngagedOnNewStrips, channel.isStereo == false else { return }
+        channel.deess.bypass = false
+    }
+
     /// Empty mixer follows the INPUT box (Dante 96 kHz stays 96 kHz). Loaded files keep their own rate.
     func adoptInterfaceSampleRateIfEmpty() {
         guard mixerOpen, frameCount == 0, !isRecording, !isRecordStandby, !isPlaying else { return }
@@ -722,6 +734,7 @@ final class MixerSession: ObservableObject {
         }
         let n = voices.count + 1
         var ch = ChannelStripState.voice(slot: voices.count, speakerNumber: n, name: "SPK \(n)")
+        applyNewSpeakerDefaults(to: &ch)
         if let hw = MixerHardwareInput.hardwareChannel(inputNumber: n, channelCount: selectedInputChannelCount) {
             ch.inputChannel = hw
         }
@@ -1354,6 +1367,7 @@ final class MixerSession: ObservableObject {
             let mapped = try StripperFolderLoader.load(folder: folder)
             voices = mapped.speakers.enumerated().map { slot, item in
                 var ch = ChannelStripState.voice(slot: slot, speakerNumber: item.number)
+                applyNewSpeakerDefaults(to: &ch)
                 ch.fileURL = item.url
                 return ch
             }
@@ -1522,6 +1536,7 @@ final class MixerSession: ObservableObject {
                 speakerNumber: slot + 1,
                 name: pendingStripName(for: url) ?? MixerAudioIO.displayName(url: url)
             )
+            applyNewSpeakerDefaults(to: &ch)
             ch.fileURL = url
             ch.depotAssetID = assetID(for: url)
             nextVoices.append(ch)

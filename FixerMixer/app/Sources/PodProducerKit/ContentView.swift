@@ -40,12 +40,7 @@ struct ContentView: View {
     /// waveform 140, column spacing 10, strip 556, cluster padding 8.
     /// 80 + 140 + 10 + 556 + 8 = 794. The 600 pt DSP floor is inside this.
     private static let minimumContentHeight: CGFloat = 794
-    private static let oneTrackWaveformHeight: CGFloat = 140
-    /// All-tracks panel with its 220 pt stack cap. 147 pt taller than one track.
-    private static let allTracksWaveformHeight: CGFloat = 287
-    /// Voice strip at minimum fader travel, plus the cluster's 8 pt of vertical padding.
-    private static let minimumStripBayHeight: CGFloat = 564
-    private static let stripColumnSpacing: CGFloat = 10
+    private static let stripColumnSpacing: CGFloat = DeckWaveformColumn.spacing
 
     var body: some View {
         applyOverlays(deskWithEvents)
@@ -388,7 +383,7 @@ struct ContentView: View {
     private var sessionControls: some View {
         HStack(spacing: 6) {
             if session.hasSession {
-                if onAddSelectedDepot != nil {
+                if onAddSelectedDepot != nil, session.addSelectedLivesInValet == false {
                     deskButton(
                         "ADD SELECTED",
                         identifier: "fixer.addSelected",
@@ -540,7 +535,7 @@ struct ContentView: View {
                     .buttonStyle(MixerPrimaryButtonStyle())
                     .padding(.top, 6)
                     .help("Empty mixer, no tracks. New Track adds one empty speaker strip. Arm IN, then Record. Monitor through your interface.")
-                if let onAddSelectedDepot {
+                if let onAddSelectedDepot, session.addSelectedLivesInValet == false {
                     Button("ADD SELECTED") { onAddSelectedDepot() }
                         .buttonStyle(MixerPrimaryButtonStyle())
                         .accessibilityIdentifier("fixer.addSelected")
@@ -583,19 +578,29 @@ struct ContentView: View {
     /// rows under them stay on screen.
     private var stripColumn: some View {
         GeometryReader { geo in
-            let available = max(0, geo.size.height)
-            let waveIdeal = showAllWaveforms ? Self.allTracksWaveformHeight : Self.oneTrackWaveformHeight
-            let room = max(0, available - Self.stripColumnSpacing)
-            let bay = min(room, max(Self.minimumStripBayHeight, room - waveIdeal))
-            let wave = room - bay
+            let fit = DeckWaveformColumn.columnHeights(
+                available: max(0, geo.size.height),
+                showAllTracks: showAllWaveforms,
+                capAllTracks: session.capAllTracksWaveform
+            )
             VStack(alignment: .leading, spacing: Self.stripColumnSpacing) {
-                waveformPane
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: max(0, wave))
+                waveformSlot(height: fit.wave)
                 stripBay
                     .frame(maxWidth: .infinity)
-                    .frame(height: max(0, bay))
+                    .frame(height: fit.bay)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func waveformSlot(height: CGFloat) -> some View {
+        let pane = waveformPane
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: height)
+        if session.capAllTracksWaveform, showAllWaveforms {
+            pane.clipped()
+        } else {
+            pane
         }
     }
 
@@ -609,7 +614,8 @@ struct ContentView: View {
                 duration: formatTime(session.frameCount),
                 onSeek: { session.seekNormalized($0) },
                 onFocusLane: { focusChannel($0) },
-                onShowOne: { showAllWaveforms = false }
+                onShowOne: { showAllWaveforms = false },
+                locksToParent: session.capAllTracksWaveform
             )
         } else {
             TimelineWaveformView(

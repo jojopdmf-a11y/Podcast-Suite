@@ -335,10 +335,12 @@ public struct StripperRootView: View {
                         .buttonStyle(StripperGhostButtonStyle())
                         .accessibilityIdentifier("stripper.useDepot")
                 }
-                Button("CHOOSE…") { pickOutput() }
-                    .buttonStyle(StripperGhostButtonStyle())
-                    .disabled(model.sourceLocked || runner.isRunning)
-                    .accessibilityIdentifier("stripper.choose")
+                if StripperLoungeModel.showsChooseButton(inLounge: lounge) {
+                    Button("CHOOSE…") { pickOutput() }
+                        .buttonStyle(StripperGhostButtonStyle())
+                        .disabled(model.sourceLocked || runner.isRunning)
+                        .accessibilityIdentifier("stripper.choose")
+                }
             }
 
             HStack(spacing: 12) {

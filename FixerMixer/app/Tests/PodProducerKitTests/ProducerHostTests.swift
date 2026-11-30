@@ -3,6 +3,17 @@ import Foundation
 import Testing
 @testable import PodProducerKit
 
+@Test @MainActor func loungeTurnsOnTheDeskFlagsStandaloneLeavesOff() {
+    let standalone = MixerSession()
+    #expect(standalone.deEssEngagedOnNewStrips == false)
+    #expect(standalone.capAllTracksWaveform == false)
+    #expect(standalone.addSelectedLivesInValet == false)
+    let lounge = ProducerLoungeModel()
+    #expect(lounge.session.deEssEngagedOnNewStrips)
+    #expect(lounge.session.capAllTracksWaveform)
+    #expect(lounge.session.addSelectedLivesInValet)
+}
+
 @Test @MainActor func leaveWhileRecordingDoesNotStop() {
     let model = ProducerLoungeModel()
     model.setRecordingForTest(true)

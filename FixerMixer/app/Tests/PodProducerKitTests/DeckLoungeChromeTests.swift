@@ -169,3 +169,47 @@ import Testing
     #expect(audio.map { $0.deletingPathExtension().lastPathComponent } == ["mix"])
     #expect(try Data(contentsOf: source) == original)
 }
+
+@Test @MainActor func newStripsLeaveDeEssBypassedUntilTheLoungeAsks() {
+    let standalone = MixerSession()
+    #expect(standalone.deEssEngagedOnNewStrips == false)
+    #expect(standalone.capAllTracksWaveform == false)
+    #expect(standalone.addSelectedLivesInValet == false)
+    var quiet = ChannelStripState.voice(slot: 0, speakerNumber: 1, name: "Host")
+    standalone.applyNewSpeakerDefaults(to: &quiet)
+    #expect(quiet.deess.bypass)
+    #expect(quiet.voice.deVerbBypass == false)
+
+    let lounge = MixerSession()
+    lounge.deEssEngagedOnNewStrips = true
+    var engaged = ChannelStripState.voice(slot: 0, speakerNumber: 1, name: "Host")
+    lounge.applyNewSpeakerDefaults(to: &engaged)
+    #expect(engaged.deess.bypass == false)
+
+    var storedOff = engaged
+    storedOff.deess.bypass = true
+    var loaded = engaged
+    MixerMixFile.apply(MixerMixFile.snapshot(storedOff), to: &loaded)
+    #expect(loaded.deess.bypass)
+
+    var storedOn = engaged
+    storedOn.deess.bypass = false
+    var loadedOn = quiet
+    MixerMixFile.apply(MixerMixFile.snapshot(storedOn), to: &loadedOn)
+    #expect(loadedOn.deess.bypass == false)
+}
+
+@Test func allTracksKeepsTheOneTrackHeightWhenTheLoungeCapsIt() {
+    #expect(DeckWaveformColumn.reservedWaveHeight(showAllTracks: false, capAllTracks: false) == DeckWaveformColumn.oneTrack)
+    #expect(DeckWaveformColumn.reservedWaveHeight(showAllTracks: true, capAllTracks: false) == DeckWaveformColumn.allTracks)
+    #expect(DeckWaveformColumn.reservedWaveHeight(showAllTracks: true, capAllTracks: true) == DeckWaveformColumn.oneTrack)
+
+    let open = DeckWaveformColumn.columnHeights(available: 720, showAllTracks: false, capAllTracks: false)
+    let capped = DeckWaveformColumn.columnHeights(available: 720, showAllTracks: true, capAllTracks: true)
+    let growing = DeckWaveformColumn.columnHeights(available: 720, showAllTracks: true, capAllTracks: false)
+    #expect(capped.wave == open.wave)
+    #expect(capped.bay == open.bay)
+    #expect(capped.wave < growing.wave || capped.bay >= DeckWaveformColumn.minimumBay)
+    #expect(capped.bay + 0.1 >= DeckWaveformColumn.minimumBay)
+    #expect(capped.wave + capped.bay <= 720)
+}

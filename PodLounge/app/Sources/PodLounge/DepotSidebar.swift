@@ -60,6 +60,8 @@ struct DepotSidebar: View {
                     }
                     .fixedSize(horizontal: false, vertical: session.assets.count <= 8)
                     selectedSection
+                } else if session.activeWorkspace == .fixer {
+                    addSelectedButton
                 }
                 Spacer(minLength: 0)
             }
@@ -131,6 +133,9 @@ struct DepotSidebar: View {
                         Button("Delete from Project") { session.deleteAsset(asset) }
                             .buttonStyle(LoungeButtonStyle())
                             .disabled(session.navigationLocked)
+                        if session.activeWorkspace == .fixer {
+                            addSelectedButton
+                        }
                     }
                     .padding(.top, 4)
                 }
@@ -141,8 +146,21 @@ struct DepotSidebar: View {
                 Text("Select a file in TheValet.")
                     .font(.system(size: 12))
                     .foregroundStyle(LoungeTheme.textDim)
+                if session.activeWorkspace == .fixer {
+                    addSelectedButton
+                        .padding(.top, 4)
+                }
             }
         }
+    }
+
+    /// Same action as the button that used to sit on TheDecks' toolbar.
+    private var addSelectedButton: some View {
+        Button("ADD SELECTED") { session.addSelectedDepotToFixer() }
+            .buttonStyle(LoungeButtonStyle())
+            .disabled(session.fixerRecording)
+            .accessibilityIdentifier("valet.addSelected")
+            .help("Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip.")
     }
 
     private func exportActionsDisabled(_ asset: DepotAsset) -> Bool {

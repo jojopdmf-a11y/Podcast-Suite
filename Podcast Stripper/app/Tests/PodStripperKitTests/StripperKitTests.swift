@@ -3,6 +3,12 @@ import Foundation
 import Testing
 @testable import PodStripperKit
 
+@Test @MainActor func loungeHidesTheOutputFolderPicker() {
+    #expect(StripperLoungeModel.showsChooseButton(inLounge: false))
+    #expect(StripperLoungeModel.showsChooseButton(inLounge: true) == false)
+    #expect(StripperLoungeModel(chrome: .lounge, suiteName: "PodParlor").saveToLabel == "TheValet")
+}
+
 @Test @MainActor func stripperAboutNamesTheSuiteItIsGiven() {
     #expect(SpeakerModelCredit.partOfLine() == "Part of ClubPod")
     #expect(SpeakerModelCredit.partOfLine(suiteName: "PodParlor") == "Part of PodParlor")

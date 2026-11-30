@@ -91,6 +91,28 @@ public enum LoungeProjectNameFocus {
     }
 }
 
+/// Waveform column heights. The Lounge cap keeps All Tracks from growing with the lane count.
+enum DeckWaveformColumn {
+    static let oneTrack: CGFloat = 140
+    static let allTracks: CGFloat = 287
+    static let minimumBay: CGFloat = 564
+    static let spacing: CGFloat = 10
+
+    static func reservedWaveHeight(showAllTracks: Bool, capAllTracks: Bool) -> CGFloat {
+        if showAllTracks, capAllTracks == false { return allTracks }
+        return oneTrack
+    }
+
+    /// Same split the desk uses: the strip bay keeps its minimum, and the waveform gets what is left.
+    static func columnHeights(available: CGFloat, showAllTracks: Bool, capAllTracks: Bool) -> (wave: CGFloat, bay: CGFloat) {
+        let waveIdeal = reservedWaveHeight(showAllTracks: showAllTracks, capAllTracks: capAllTracks)
+        let room = max(0, available - spacing)
+        let bay = min(room, max(minimumBay, room - waveIdeal))
+        let wave = max(0, room - bay)
+        return (wave, bay)
+    }
+}
+
 enum DeckColumnMetrics {
     static let dspWidth: CGFloat = 460
     static let masterWidth: CGFloat = 110
@@ -296,13 +318,15 @@ struct DeckLoungeHeader: View {
                 help: "Choose the audio interface TheDecks records from. With no session yet, this opens an empty mixer and then the list.",
                 action: onInput
             )
-            ghost(
-                "ADD SELECTED",
-                identifier: "fixer.addSelected",
-                enabled: !session.isRecording,
-                help: "Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip.",
-                action: onAddSelected
-            )
+            if session.addSelectedLivesInValet == false {
+                ghost(
+                    "ADD SELECTED",
+                    identifier: "fixer.addSelected",
+                    enabled: !session.isRecording,
+                    help: "Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip.",
+                    action: onAddSelected
+                )
+            }
             ghost(
                 "EXPORT",
                 identifier: "decks.export",

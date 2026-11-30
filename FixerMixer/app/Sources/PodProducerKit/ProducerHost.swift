@@ -284,6 +284,9 @@ public final class ProducerLoungeModel: ObservableObject {
         session.allowRemovingTracksWithAudio = true
         session.allowHidingDSP = true
         session.exportIntoValet = true
+        session.deEssEngagedOnNewStrips = true
+        session.capAllTracksWaveform = true
+        session.addSelectedLivesInValet = true
         session.onRecordingFlagChanged = { [weak self] recording in
             self?.isRecording = recording
             self?.onRecordingChange?(recording)

@@ -69,6 +69,11 @@ public final class StripperLoungeModel: ObservableObject {
         self.suiteName = suiteName
     }
 
+    /// The Lounge always saves into TheValet, so it does not show a folder picker.
+    public static func showsChooseButton(inLounge: Bool) -> Bool {
+        inLounge == false
+    }
+
     public var saveToLabel: String {
         if let outsideFolder {
             return outsideFolder.path

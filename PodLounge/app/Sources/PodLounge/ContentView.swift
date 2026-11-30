@@ -18,6 +18,8 @@ struct ContentView: View {
     @AppStorage(DepotChrome.hiddenKey) private var depotHidden = false
     @State private var depotDragStart: CGFloat?
     @State private var windowFitReport = ""
+    @State private var projectNameFocusMonitor: Any?
+    @FocusState private var projectNameFocused: Bool
 
     private func depotMax(in containerWidth: CGFloat) -> CGFloat {
         let reserved: CGFloat? = switch session.activeWorkspace {
@@ -91,14 +93,19 @@ struct ContentView: View {
         }
         .onChange(of: session.activeWorkspace) { _, _ in
             session.stopDepotPlayback()
-            DeckTextFocus.resignKeyWindow()
+            releaseProjectNameFocus()
         }
         .onAppear {
+            installProjectNameFocusMonitor()
+            releaseProjectNameFocus()
             if UITestMode.argument("-UITestAutoOpen") == "stripper" {
                 session.newProject()
                 session.importAudio()
                 session.openWorkspace(.stripper)
             }
+        }
+        .onDisappear {
+            removeProjectNameFocusMonitor()
         }
         .alert(ClubPodNaming.hubScreenTitle, isPresented: alertIsPresented) {
             Button("OK", role: .cancel) { session.alertMessage = nil }
@@ -204,9 +211,16 @@ struct ContentView: View {
             )
             .disabled(session.package == nil)
             .frame(maxWidth: 420)
+            .focused($projectNameFocused)
             .accessibilityIdentifier("lounge.projectName")
-            .onSubmit { LoungeProjectNameFocus.release(.submit) }
-            .onExitCommand { LoungeProjectNameFocus.release(.escape) }
+            .onSubmit {
+                LoungeProjectNameFocus.release(.submit)
+                projectNameFocused = false
+            }
+            .onExitCommand {
+                LoungeProjectNameFocus.release(.escape)
+                projectNameFocused = false
+            }
             if session.isDirty {
                 Text("Unsaved")
                     .font(.system(size: 11, weight: .semibold))
@@ -264,6 +278,41 @@ struct ContentView: View {
             depotDragStart = nil
         }
     }
+
+    /// The name field stays quiet until it is clicked. Opening a room must not leave it editing,
+    /// or Space types a space instead of playing in TheCut and TheRoof.
+    private func releaseProjectNameFocus() {
+        projectNameFocused = false
+        DeckTextFocus.resignKeyWindow()
+        Task { @MainActor in
+            projectNameFocused = false
+            DeckTextFocus.resignKeyWindow()
+            Task { @MainActor in
+                projectNameFocused = false
+                DeckTextFocus.resignKeyWindow()
+            }
+        }
+    }
+
+    private func installProjectNameFocusMonitor() {
+        guard projectNameFocusMonitor == nil else { return }
+        projectNameFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard let content = event.window?.contentView else { return event }
+            let point = content.convert(event.locationInWindow, from: nil)
+            let hit = content.hitTest(point)
+            if DeckTextFocus.hitIsTextInput(hit) { return event }
+            DeckTextFocus.resign(in: event.window)
+            DispatchQueue.main.async { projectNameFocused = false }
+            return event
+        }
+    }
+
+    private func removeProjectNameFocusMonitor() {
+        if let projectNameFocusMonitor {
+            NSEvent.removeMonitor(projectNameFocusMonitor)
+            self.projectNameFocusMonitor = nil
+        }
+    }
 }
 
 struct LoungeHomeView: View {
@@ -298,6 +347,8 @@ struct LoungeHomeView: View {
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
     }
 
+    /// `offset` keeps the click on the card you see. `position` let a later card's
+    /// picture (TheRoof, drawn on top) catch clicks meant for TheDecks.
     @ViewBuilder
     private func homeCard(_ layout: LoungeHomeLayout, index: Int) -> some View {
         let rooms = Array(WorkspaceID.allCases)
@@ -308,7 +359,9 @@ struct LoungeHomeView: View {
             }
             .disabled(session.navigationLocked)
             .frame(width: cell.width, height: cell.height)
-            .position(x: cell.x + cell.width / 2, y: cell.y + cell.height / 2)
+            .contentShape(Rectangle())
+            .clipShape(Rectangle())
+            .offset(x: cell.x, y: cell.y)
         }
     }
 }
@@ -337,6 +390,7 @@ struct WorkspaceCard: View {
             .loungePanel(stroke: LoungeTheme.cyan.opacity(0.7))
         }
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .accessibilityLabel("\(workspace.title). \(workspace.subtitle)")
         .accessibilityIdentifier("lounge.card.\(workspace.rawValue)")
     }
@@ -402,14 +456,12 @@ struct ScreenshotCardBody: View {
     let image: NSImage
 
     var body: some View {
-        Color.clear
-            .overlay {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-            }
-            .clipped()
+        Image(nsImage: image)
+            .resizable()
+            .scaledToFill()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .contentShape(Rectangle())
             .accessibilityHidden(true)
     }
 }

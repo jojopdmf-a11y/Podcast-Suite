@@ -69,4 +69,15 @@ public struct LoungeHomeLayout: Equatable, Sendable {
         ]
         return LoungeHomeLayout(cells: cells, needsScroll: needsScroll)
     }
+
+    /// Card under a point on the home board. Later cells win if two ever overlap.
+    /// A click belongs to that cell only — a picture must not extend the hit shape.
+    public func roomIndex(at point: CGPoint) -> Int? {
+        for index in cells.indices.reversed() {
+            let cell = cells[index]
+            let rect = CGRect(x: cell.x, y: cell.y, width: cell.width, height: cell.height)
+            if rect.contains(point) { return index }
+        }
+        return nil
+    }
 }

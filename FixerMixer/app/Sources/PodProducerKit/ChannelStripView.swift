@@ -1689,6 +1689,8 @@ struct OverviewWaveformView: View {
     var onSeek: (Double) -> Void
     var onFocusLane: (Int) -> Void
     var onShowOne: () -> Void
+    /// Lounge fills the height it is given and scrolls extra lanes. Standalone leaves this off.
+    var locksToParent: Bool = false
 
     @State private var draggingLane: Int?
     @State private var didSeek = false
@@ -1729,20 +1731,33 @@ struct OverviewWaveformView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
 
-            GeometryReader { geo in
-                ScrollView(.vertical, showsIndicators: stackHeight > geo.size.height + 1) {
-                    VStack(spacing: laneGap) {
-                        ForEach(lanes) { lane in
-                            laneRow(lane)
-                        }
+            if locksToParent {
+                GeometryReader { geo in
+                    ScrollView(.vertical, showsIndicators: stackHeight > geo.size.height + 1) {
+                        laneStack
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+            } else {
+                GeometryReader { geo in
+                    ScrollView(.vertical, showsIndicators: stackHeight > geo.size.height + 1) {
+                        laneStack
                     }
                 }
+                .frame(maxHeight: min(stackHeight, maxStackHeight))
             }
-            .frame(maxHeight: min(stackHeight, maxStackHeight))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .mixerPanel()
+    }
+
+    private var laneStack: some View {
+        VStack(spacing: laneGap) {
+            ForEach(lanes) { lane in
+                laneRow(lane)
+            }
+        }
     }
 
     private func laneRow(_ lane: MixerWaveformLane) -> some View {
