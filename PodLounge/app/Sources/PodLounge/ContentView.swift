@@ -20,6 +20,8 @@ struct ContentView: View {
     @State private var windowFitReport = ""
     @State private var projectNameFocusMonitor: Any?
     @FocusState private var projectNameFocused: Bool
+    /// One-shot for `-UITestAutoOpen`. A second `onAppear` must not create the project again.
+    @State private var didDebugOpen = false
 
     private func depotMax(in containerWidth: CGFloat) -> CGFloat {
         let reserved: CGFloat? = switch session.activeWorkspace {
@@ -98,10 +100,27 @@ struct ContentView: View {
         .onAppear {
             installProjectNameFocusMonitor()
             releaseProjectNameFocus()
-            if UITestMode.argument("-UITestAutoOpen") == "stripper" {
+            if didDebugOpen == false, UITestMode.argument("-UITestAutoOpen") == "stripper" {
+                didDebugOpen = true
                 session.newProject()
                 session.importAudio()
                 session.openWorkspace(.stripper)
+            } else if didDebugOpen == false, UITestMode.argument("-UITestAutoOpen") == "decks" {
+                didDebugOpen = true
+                session.newProject()
+                if let raw = UITestMode.argument("-UITestImport") {
+                    let urls = raw.split(separator: ",").map { URL(fileURLWithPath: String($0)) }
+                    session.importFixerURLs(urls)
+                }
+                session.openWorkspace(.fixer)
+                session.alertMessage = nil
+            }
+            applyDebugWindowIfAsked()
+            if UITestMode.enabled, CommandLine.arguments.contains("-UITestHideValet") {
+                depotHidden = true
+            }
+            if UITestMode.enabled, CommandLine.arguments.contains("-UITestShowValet") {
+                depotHidden = false
             }
         }
         .onDisappear {
@@ -261,6 +280,29 @@ struct ContentView: View {
         } onReset: {
             depotWidthStorage = DepotChrome.defaultWidth
             depotDragStart = nil
+        }
+    }
+
+    /// `-UITestWindow 1280x800` while `-UITestMode` is on. A normal launch never passes it.
+    private func applyDebugWindowIfAsked() {
+        guard UITestMode.enabled, let spec = UITestMode.argument("-UITestWindow") else { return }
+        let parts = spec.lowercased().split(separator: "x")
+        guard parts.count == 2, let width = Double(parts[0]), let height = Double(parts[1]),
+              width >= 200, height >= 200 else { return }
+        DispatchQueue.main.async {
+            guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
+            let titleBar = max(0, window.frame.height - window.contentLayoutRect.height)
+            var frame = window.frame
+            frame.size = NSSize(width: width, height: height + titleBar)
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                frame.origin.x = visible.midX - frame.width / 2
+                frame.origin.y = visible.midY - frame.height / 2
+                if frame.maxX > visible.maxX { frame.origin.x = visible.maxX - frame.width }
+                if frame.minX < visible.minX { frame.origin.x = visible.minX }
+                if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
+                if frame.minY < visible.minY { frame.origin.y = visible.minY }
+            }
+            window.setFrame(frame, display: true)
         }
     }
 

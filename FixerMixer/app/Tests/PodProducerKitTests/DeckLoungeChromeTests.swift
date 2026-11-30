@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import PodProducerKit
 
@@ -217,32 +218,44 @@ import Testing
 }
 
 @Test func shortLoungeRoomCapsTheWaveAndScrollsTheStrips() {
+    let floor = ChannelStripBayFloor.lounge
+    let two = DeckWaveformColumn.twoLaneBox
+    let three = DeckWaveformColumn.threeLaneBox
+    #expect(two >= DeckWaveformColumn.loungeWaveFloor)
+    #expect(three > two)
+    #expect(DeckWaveformColumn.overviewBox(lanes: 2) == two)
+
     let tall = DeckWaveformColumn.loungeFit(viewport: 980)
     #expect(tall.needsScroll == false)
-    #expect(tall.wave == DeckWaveformColumn.oneTrack)
-    #expect(tall.wave <= 980 * DeckWaveformColumn.loungeWaveFraction + 0.01)
+    #expect(tall.wave == three)
     #expect(abs(tall.contentHeight - 980) < 0.01)
-    #expect(tall.row >= DeckWaveformColumn.minimumBay)
+    #expect(tall.row >= floor)
 
-    // About the desk area in a 1280×800 Lounge window, under the headers.
+    // Two lanes plus the strip are taller than this desk, so the strips scroll
+    // and the waveform stays tall enough for two lanes.
     let laptop = DeckWaveformColumn.loungeFit(viewport: 640)
     #expect(laptop.needsScroll)
-    #expect(laptop.wave == DeckWaveformColumn.oneTrack)
-    #expect(laptop.row >= DeckWaveformColumn.minimumBay)
+    #expect(laptop.wave == two)
+    #expect(laptop.row >= floor)
     #expect(laptop.contentHeight > 640)
 
     let tight = DeckWaveformColumn.loungeFit(viewport: 400)
     #expect(tight.needsScroll)
-    #expect(tight.wave < DeckWaveformColumn.oneTrack)
-    #expect(abs(tight.wave - 400 * DeckWaveformColumn.loungeWaveFraction) < 0.01)
-    #expect(tight.row >= DeckWaveformColumn.minimumBay)
+    #expect(tight.wave == two)
+    #expect(tight.row >= floor)
 
     // One track and All Tracks call this same fit.
     #expect(DeckWaveformColumn.loungeFit(viewport: 400) == tight)
 
     let maximized = DeckWaveformColumn.loungeFit(viewport: 1100)
     #expect(maximized.needsScroll == false)
-    #expect(maximized.wave == DeckWaveformColumn.oneTrack)
+    #expect(maximized.wave == three)
+
+    let justFitsTwo = two + DeckWaveformColumn.spacing + floor
+    let atTwo = DeckWaveformColumn.loungeFit(viewport: justFitsTwo)
+    #expect(atTwo.needsScroll == false)
+    #expect(abs(atTwo.wave - two) < 0.01)
+    #expect(atTwo.row + 0.1 >= floor)
 }
 
 @Test func hiddenDSPStillReachesThePan() {
@@ -252,14 +265,16 @@ import Testing
     #expect(quiet > DeckWaveformColumn.minimumBay)
     #expect(ChannelStripBayFloor.lounge == quiet)
 
-    let room = DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + quiet
+    let room = DeckWaveformColumn.twoLaneBox + DeckWaveformColumn.spacing + quiet
     let fits = DeckWaveformColumn.loungeFit(viewport: room, bayFloor: quiet)
     #expect(fits.needsScroll == false)
     #expect(fits.row + 0.1 >= quiet)
+    #expect(abs(fits.wave - DeckWaveformColumn.twoLaneBox) < 0.01)
 
     let short = DeckWaveformColumn.loungeFit(viewport: room - 40, bayFloor: quiet)
     #expect(short.needsScroll)
     #expect(short.row + 0.1 >= quiet)
+    #expect(short.wave == DeckWaveformColumn.twoLaneBox)
     #expect(short.contentHeight + 0.1 >= short.wave + DeckWaveformColumn.spacing + short.row)
     #expect(short.contentHeight > room - 40)
 
@@ -271,6 +286,43 @@ import Testing
     #expect(clipped.needsScroll)
     #expect(clipped.row + 0.1 >= withButton)
     #expect(clipped.contentHeight > desk)
+}
+
+@Test @MainActor func voiceStripMinimumFitsInTheBayFloor() {
+    let host = NSHostingView(rootView: VoiceStripProbe().frame(width: ChannelStripView.stripWidth))
+    host.frame = NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let measured = host.fittingSize.height
+    let allowed = ChannelStripBayFloor.lounge - ChannelStripBayFloor.clusterPadding
+    #expect(measured > 300)
+    #expect(measured <= allowed + 2)
+}
+
+private struct VoiceStripProbe: View {
+    @State private var channel = ChannelStripState.voice(slot: 1, speakerNumber: 1, name: "Host")
+
+    var body: some View {
+        ChannelStripView(
+            channel: $channel,
+            faderDb: Binding(
+                get: { channel.faderDb },
+                set: { channel.faderDb = $0 }
+            ),
+            autoDriven: false,
+            isSelected: true,
+            hardwareInputChannels: 2,
+            onSelect: {},
+            onChange: {}
+        )
+        .fixedSize(horizontal: true, vertical: true)
+    }
 }
 
 @Test @MainActor func stripFloorUsesTheLiveFaderAndLinkGap() {

@@ -1696,8 +1696,8 @@ struct OverviewWaveformView: View {
     @State private var didSeek = false
 
     private let nameWidth: CGFloat = 78
-    private let laneHeight: CGFloat = 44
-    private let laneGap: CGFloat = 4
+    private let laneHeight: CGFloat = DeckWaveformColumn.overviewLane
+    private let laneGap: CGFloat = DeckWaveformColumn.overviewLaneGap
     /// Extra lanes scroll inside this box so Mixer stays on screen.
     private let maxStackHeight: CGFloat = 220
 
@@ -1733,9 +1733,11 @@ struct OverviewWaveformView: View {
 
             if locksToParent {
                 GeometryReader { geo in
-                    ScrollView(.vertical, showsIndicators: stackHeight > geo.size.height + 1) {
+                    let overflows = stackHeight > geo.size.height + 1
+                    ScrollView(.vertical) {
                         laneStack
                     }
+                    .scrollIndicators(overflows ? .visible : .automatic, axes: .vertical)
                     .frame(width: geo.size.width, height: geo.size.height)
                 }
             } else {

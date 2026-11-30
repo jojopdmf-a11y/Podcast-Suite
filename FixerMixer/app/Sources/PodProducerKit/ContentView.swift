@@ -220,6 +220,14 @@ struct ContentView: View {
         installSpacebarMonitor()
         installDeskFocusMonitor()
         DeckTextFocus.resignKeyWindow()
+        // Layout checks only, and only while -UITestMode is on. A normal launch leaves the desk alone.
+        guard chrome == .lounge, CommandLine.arguments.contains("-UITestMode") else { return }
+        if CommandLine.arguments.contains("-UITestHideDSP") {
+            dspHidden = true
+        }
+        if CommandLine.arguments.contains("-UITestAllTracks") {
+            showAllWaveforms = true
+        }
     }
 
     private func installSpacebarMonitor() {
@@ -293,42 +301,73 @@ struct ContentView: View {
         }
     }
 
-    /// The waveform stays short. If the strips still do not fit, this room scrolls
-    /// so the faders, meters, and inserts can be reached.
+    /// The waveform stays at two or three lanes. If the strips still do not fit, this room
+    /// scrolls so the fader, meters, and pan can be reached. The clear color takes the
+    /// space the window actually gave us. The scroll view is locked to that size, so a
+    /// tall strip scrolls instead of stretching the desk and getting clipped.
     private var loungeScrollingDesk: some View {
         GeometryReader { geo in
             let floor = ChannelStripBayFloor.points(showsRemoveButton: session.hideStripRemoveButton == false)
             let fit = DeckWaveformColumn.loungeFit(viewport: geo.size.height, bayFloor: floor)
-            ScrollView(.vertical, showsIndicators: fit.needsScroll) {
-                fittedSessionDesk(fit)
-                    .frame(width: max(0, geo.size.width))
-                    .frame(minHeight: max(geo.size.height, fit.contentHeight), alignment: .top)
+            let stripColumn = fit.wave + Self.stripColumnSpacing + fit.row
+            let column = max(stripColumn, dspPanelVisible ? DeckWaveformColumn.panelFloor : 0)
+            let scrolls = column > geo.size.height + 0.5
+            ScrollView(.vertical) {
+                fittedSessionDesk(fit, column: column)
+                    .frame(width: max(0, geo.size.width), alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(DeckLegacyScroller(shows: scrolls))
             }
+            .scrollIndicators(scrolls ? .visible : .automatic, axes: .vertical)
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: max(0, geo.size.width), height: max(0, geo.size.height))
+            .frame(width: max(0, geo.size.width), height: max(0, geo.size.height), alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("decks.scrollDesk")
     }
 
-    private func fittedSessionDesk(_ fit: DeckWaveformColumn.LoungeFit) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+    /// SwiftUI's overlay scroller fades out. The Lounge desk keeps a real scrollbar
+    /// when the strips are taller than the room, so the pan can be reached with the mouse.
+    private struct DeckLegacyScroller: NSViewRepresentable {
+        var shows: Bool
+
+        func makeNSView(context: Context) -> NSView { NSView() }
+
+        func updateNSView(_ nsView: NSView, context: Context) {
+            let shows = shows
+            DispatchQueue.main.async {
+                guard let scroll = nsView.enclosingScrollView else { return }
+                scroll.hasVerticalScroller = shows
+                scroll.autohidesScrollers = shows == false
+                if shows {
+                    scroll.scrollerStyle = .legacy
+                    scroll.verticalScroller?.scrollerStyle = .legacy
+                }
+            }
+        }
+    }
+
+    private func fittedSessionDesk(_ fit: DeckWaveformColumn.LoungeFit, column: CGFloat) -> some View {
+        let row = max(fit.row, column - Self.stripColumnSpacing - fit.wave)
+        return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: Self.stripColumnSpacing) {
                 waveformSlot(height: fit.wave)
                 stripBay
                     .frame(maxWidth: .infinity)
-                    .frame(height: fit.row)
+                    .frame(height: row)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
 
             if dspPanelVisible {
                 selectedChannelPane
-                    .frame(maxHeight: .infinity, alignment: .top)
+                    .frame(height: column, alignment: .top)
             }
 
             masterStrip
-                .frame(maxHeight: .infinity, alignment: .top)
+                .frame(height: column, alignment: .top)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: .infinity, alignment: .top)
+        .frame(height: column, alignment: .top)
     }
 
     private var loungeHeader: some View {

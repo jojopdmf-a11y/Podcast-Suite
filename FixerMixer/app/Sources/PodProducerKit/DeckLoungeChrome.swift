@@ -153,11 +153,10 @@ enum DeckWaveformColumn {
         return (wave, bay)
     }
 
-    /// Lounge desk when the window is not tall enough for the full strip.
-    /// One track and All Tracks share the wave cap. The strip row never goes below `bayFloor`.
-    /// If that stack is taller than the room, `needsScroll` is true and the room scrolls
-    /// far enough to reach the pan. Hiding DSP wraps the header into a second line, so the
-    /// desk is shorter than when the panel is open. The row still has to hold the whole strip.
+    /// Lounge desk. All Tracks and one track share this box. The strip row never goes below `bayFloor`.
+    /// The box aims for two lanes, or three when the strip still fits. It stays at least `loungeWaveFloor`.
+    /// It does not grow with the lane count. If two lanes plus the strip are taller than the room,
+    /// `needsScroll` is true and the room scrolls far enough to reach the pan.
     struct LoungeFit: Equatable {
         var wave: CGFloat
         var row: CGFloat
@@ -165,103 +164,58 @@ enum DeckWaveformColumn {
         var needsScroll: Bool
     }
 
-    /// About 28% of the room, and never taller than the one-track waveform.
-    static let loungeWaveFraction: CGFloat = 0.28
-    static let loungeWaveFloor: CGFloat = 64
-    /// Matches the selected-channel panel's shortest height, so that column is not the thing that overflows.
+    /// Lane face inside `OverviewWaveformView`.
+    static let overviewLane: CGFloat = 44
+    static let overviewLaneGap: CGFloat = 4
+    /// Title, clock, hint, and the padding above the lanes.
+    static let overviewChrome: CGFloat = 78
+    /// Shortest waveform box. Two lanes is the normal height; this is only the floor.
+    static let loungeWaveFloor: CGFloat = 90
+    /// Matches the selected-channel panel's shortest height.
     static let panelFloor: CGFloat = 600
+
+    static func overviewBox(lanes: Int) -> CGFloat {
+        let count = max(1, lanes)
+        let stack = CGFloat(count) * overviewLane + CGFloat(max(0, count - 1)) * overviewLaneGap
+        return overviewChrome + stack
+    }
+
+    static var twoLaneBox: CGFloat { overviewBox(lanes: 2) }
+    static var threeLaneBox: CGFloat { overviewBox(lanes: 3) }
 
     static func loungeFit(viewport: CGFloat, bayFloor: CGFloat = ChannelStripBayFloor.lounge) -> LoungeFit {
         let room = max(0, viewport)
         let floor = max(0, bayFloor)
-        let share = room * loungeWaveFraction
-        let wave = min(oneTrack, max(loungeWaveFloor, share))
-        let stripStack = wave + spacing + floor
-        let columnFloor = max(stripStack, panelFloor)
-        if columnFloor <= room + 0.5 {
+        let two = twoLaneBox
+        let three = threeLaneBox
+        func fits(_ wave: CGFloat) -> Bool {
+            wave + spacing + floor <= room + 0.5
+        }
+        let wave: CGFloat
+        if fits(three) {
+            wave = three
+        } else if fits(two) {
+            wave = two
+        } else {
+            // Two lanes stay on screen and the strips scroll. A very short room
+            // keeps the box inside the room, and never under the floor when the room allows it.
+            var capped = min(two, room)
+            if capped < loungeWaveFloor, room >= loungeWaveFloor {
+                capped = loungeWaveFloor
+            }
+            wave = max(0, capped)
+        }
+        let stack = wave + spacing + floor
+        if stack <= room + 0.5 {
             let row = max(floor, room - spacing - wave)
             return LoungeFit(wave: wave, row: row, contentHeight: room, needsScroll: false)
         }
-        let row = max(floor, columnFloor - spacing - wave)
-        let content = max(columnFloor, wave + spacing + row)
-        return LoungeFit(wave: wave, row: row, contentHeight: content, needsScroll: true)
+        return LoungeFit(wave: wave, row: floor, contentHeight: stack, needsScroll: true)
     }
 }
 
 enum DeckColumnMetrics {
-    static let dspWidth: CGFloat = 460
-    static let masterWidth: CGFloat = 110
     static let gap: CGFloat = 10
-    /// DSP pane, the gap beside it, and the Master strip.
-    static var rightWidth: CGFloat { dspWidth + gap + masterWidth }
-    /// Slim extras cluster once the DSP column is collapsed.
-    static let slimExtrasWidth: CGFloat = 292
-    /// New Track through Show DSP on one line. A second header line shortens the desk
-    /// and was clipping the pan when DSP was hidden.
-    static let oneLineExtras: CGFloat = 600
-}
-
-/// Buttons wrap inside their own column. Each button is drawn once.
-struct DeckWrapLayout: Layout {
-    var spacing: CGFloat = 6
-    var lineSpacing: CGFloat = 4
-    var alignTrailing = false
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let lines = lines(maxWidth: proposal.width, subviews: subviews)
-        let height = lines.reduce(CGFloat(0)) { $0 + $1.height }
-            + lineSpacing * CGFloat(max(0, lines.count - 1))
-        let used = lines.map(\.width).max() ?? 0
-        return CGSize(width: proposal.width ?? used, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let lines = lines(maxWidth: bounds.width, subviews: subviews)
-        var y = bounds.minY
-        var index = 0
-        for line in lines {
-            var x = alignTrailing ? bounds.maxX - line.width : bounds.minX
-            for size in line.sizes {
-                subviews[index].place(
-                    at: CGPoint(x: x, y: y),
-                    proposal: ProposedViewSize(width: size.width, height: size.height)
-                )
-                x += size.width + spacing
-                index += 1
-            }
-            y += line.height + lineSpacing
-        }
-    }
-
-    private struct Line {
-        var sizes: [CGSize] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func lines(maxWidth: CGFloat?, subviews: Subviews) -> [Line] {
-        let limit = maxWidth ?? .greatestFiniteMagnitude
-        var lines: [Line] = []
-        var line = Line()
-        func commit() {
-            guard !line.sizes.isEmpty else { return }
-            lines.append(line)
-            line = Line()
-        }
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            let next = line.sizes.isEmpty ? size.width : line.width + spacing + size.width
-            if !line.sizes.isEmpty, next > limit + 0.5 {
-                commit()
-            }
-            if !line.sizes.isEmpty { line.width += spacing }
-            line.width += size.width
-            line.height = max(line.height, size.height)
-            line.sizes.append(size)
-        }
-        commit()
-        return lines
-    }
 }
 
 struct DeckHideDSPButton: View {
@@ -280,7 +234,8 @@ struct DeckHideDSPButton: View {
     }
 }
 
-/// Lounge header when a mixer is open. Playback sits over the waveform. Extras sit over DSP and Master.
+/// Lounge header when a mixer is open. Transport stays on one line. Track buttons sit on that
+/// same line, or on one extra line when the window is narrow. DSP shown and hidden use this same row.
 struct DeckLoungeHeader: View {
     @ObservedObject var session: MixerSession
     var reorderStrips: Bool
@@ -298,71 +253,106 @@ struct DeckLoungeHeader: View {
     var onExport: () -> Void
     var onShowDSP: () -> Void
 
-    var body: some View {
-        HStack(alignment: .center, spacing: DeckColumnMetrics.gap) {
-            playbackColumn
-            extrasColumn
-        }
+    private enum ExtraSpan {
+        case all
+        case top
+        case bottom
     }
 
-    private var playbackColumn: some View {
-        HStack(alignment: .center, spacing: 8) {
+    var body: some View {
+        HStack(alignment: .center, spacing: DeckColumnMetrics.gap) {
             wordmark
-            DeckWrapLayout {
-                ghost("BACK TO TOP", help: "Jump to the start of the timeline", action: onBackToTop)
-                Button(action: onTogglePlay) {
-                    Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                }
-                .buttonStyle(MixerPrimaryButtonStyle(compact: true))
+            transport
+                .fixedSize(horizontal: true, vertical: true)
+                .layoutPriority(2)
+            extrasFit
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(dspPanelVisible ? "decks.loungeHeader" : "decks.loungeHeader")
+    }
+
+    /// Back to Top, Play, Standby, and Record stay side by side. They do not stack.
+    private var transport: some View {
+        HStack(spacing: 6) {
+            ghost("BACK TO TOP", help: "Jump to the start of the timeline", action: onBackToTop)
+            Button(action: onTogglePlay) {
+                Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+            }
+            .buttonStyle(MixerPrimaryButtonStyle(compact: true))
+            .fixedSize(horizontal: true, vertical: false)
+            .disabled(session.isRecording)
+            .help(
+                session.isRecording
+                    ? "Spacebar stops Record"
+                    : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
+            )
+            Button("STANDBY", action: onStandby)
+                .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .disabled(session.isRecording)
-                .help(
-                    session.isRecording
-                        ? "Spacebar stops Record"
-                        : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
-                )
-                Button("STANDBY", action: onStandby)
-                    .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
+                .disabled(session.isBouncing || session.isRecording)
+                .help("Live input meters on armed strips — does not write takes. Record starts tape. Monitor mics on your interface.")
+            if session.isRecording {
+                Button("STOP REC", action: onRecord)
+                    .buttonStyle(MixerRecordButtonStyle())
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                    .disabled(session.isBouncing || session.isRecording)
-                    .help("Live input meters on armed strips — does not write takes. Record starts tape. Monitor mics on your interface.")
-                if session.isRecording {
-                    Button("STOP REC", action: onRecord)
-                        .buttonStyle(MixerRecordButtonStyle())
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .disabled(session.isBouncing)
-                        .help("Stop recording. The take is renamed into TheValet. Back to Lounge does not stop a take.")
-                    Text("Dropouts: \(session.recordDropouts)")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(session.recordDropouts > 0 ? Color.red : MixerTheme.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                } else {
-                    ghost(
-                        "RECORD",
-                        enabled: !session.isBouncing,
-                        help: "Records every speaker strip that has an IN. Overwrites from the playhead. Monitor mics on your interface — TheDecks does not play the mic back. Standby is optional.",
-                        action: onRecord
-                    )
-                }
+                    .disabled(session.isBouncing)
+                    .help("Stop recording. The take is renamed into TheValet. Back to Lounge does not stop a take.")
+                Text("Dropouts: \(session.recordDropouts)")
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(session.recordDropouts > 0 ? Color.red : MixerTheme.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+            } else {
+                ghost(
+                    "RECORD",
+                    enabled: !session.isBouncing,
+                    help: "Records every speaker strip that has an IN. Overwrites from the playhead. Monitor mics on your interface — TheDecks does not play the mic back. Standby is optional.",
+                    action: onRecord
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var extrasColumn: some View {
-        DeckWrapLayout(alignTrailing: true) {
+    /// One row at full size, then a tighter row, then one extra row. Never more than two.
+    private var extrasFit: some View {
+        ViewThatFits(in: .horizontal) {
+            extrasLine(compact: false, split: false)
+            extrasLine(compact: true, split: false)
+            extrasLine(compact: true, split: true)
+        }
+    }
+
+    private func extrasLine(compact: Bool, split: Bool) -> some View {
+        Group {
+            if split {
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 6) { extraButtons(compact: compact, span: .top) }
+                    HStack(spacing: 6) { extraButtons(compact: compact, span: .bottom) }
+                }
+            } else {
+                HStack(spacing: 6) { extraButtons(compact: compact, span: .all) }
+            }
+        }
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    @ViewBuilder
+    private func extraButtons(compact: Bool, span: ExtraSpan) -> some View {
+        let top = span == .all || span == .top
+        let bottom = span == .all || span == .bottom
+        if top {
             ghost(
                 "NEW TRACK",
                 identifier: "decks.newTrack",
                 label: ProducerTrackControls.newTrackTitle,
+                compact: compact,
                 enabled: !session.isRecording,
                 help: "Adds an empty speaker strip. If the mixer is not open yet, this starts it and adds the strip. Arm IN, then Record.",
                 action: onNewTrack
@@ -371,6 +361,7 @@ struct DeckLoungeHeader: View {
                 "REMOVE TRACK",
                 identifier: "decks.removeTrack",
                 label: ProducerTrackControls.removeTrackTitle,
+                compact: compact,
                 enabled: !session.isRecording && session.canRemoveStrip(session.selectedChannelID),
                 help: session.allowRemovingTracksWithAudio
                     ? "Removes the selected track. Asks first if it has audio."
@@ -382,16 +373,19 @@ struct DeckLoungeHeader: View {
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .lineLimit(1)
             }
-            .buttonStyle(MixerGhostButtonStyle(engaged: reorderStrips))
+            .buttonStyle(MixerGhostButtonStyle(engaged: reorderStrips, compact: compact))
             .fixedSize(horizontal: true, vertical: false)
             .disabled(session.isRecording)
             .accessibilityIdentifier("decks.reorder")
             .accessibilityLabel(ProducerTrackControls.reorderTitle)
             .help(reorderStrips ? "Reorder is on. Drag strips, then click Reorder again." : "Turn on drag-to-reorder for the strips.")
+        }
+        if bottom {
             ghost(
                 ProducerTrackControls.inputDeviceButtonTitle,
                 identifier: "decks.inputDevice",
                 label: ProducerTrackControls.inputDeviceTitle,
+                compact: compact,
                 enabled: !session.isRecording,
                 help: "Choose the audio interface TheDecks records from. With no session yet, this opens an empty mixer and then the list.",
                 action: onInput
@@ -400,6 +394,7 @@ struct DeckLoungeHeader: View {
                 ghost(
                     "ADD SELECTED",
                     identifier: "fixer.addSelected",
+                    compact: compact,
                     enabled: !session.isRecording,
                     help: "Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip.",
                     action: onAddSelected
@@ -408,6 +403,7 @@ struct DeckLoungeHeader: View {
             ghost(
                 "EXPORT",
                 identifier: "decks.export",
+                compact: compact,
                 enabled: canExport,
                 help: "Bounce the mix into TheValet.",
                 action: onExport
@@ -416,18 +412,12 @@ struct DeckLoungeHeader: View {
                 ghost(
                     "SHOW DSP",
                     identifier: "decks.showDSP",
+                    compact: compact,
                     help: "Show this panel. Sound is unchanged.",
                     action: onShowDSP
                 )
             }
         }
-        .frame(
-            minWidth: dspPanelVisible ? DeckColumnMetrics.rightWidth : DeckColumnMetrics.slimExtrasWidth,
-            idealWidth: dspPanelVisible ? DeckColumnMetrics.rightWidth : DeckColumnMetrics.oneLineExtras,
-            maxWidth: dspPanelVisible ? DeckColumnMetrics.rightWidth : .infinity,
-            alignment: .trailing
-        )
-        .layoutPriority(dspPanelVisible ? 0 : 1)
     }
 
     private var wordmark: some View {
@@ -465,6 +455,7 @@ struct DeckLoungeHeader: View {
         _ title: String,
         identifier: String? = nil,
         label: String? = nil,
+        compact: Bool = false,
         enabled: Bool = true,
         help: String,
         action: @escaping () -> Void
@@ -474,7 +465,7 @@ struct DeckLoungeHeader: View {
                 .font(.system(size: 11, weight: .bold, design: .rounded))
                 .lineLimit(1)
         }
-        .buttonStyle(MixerGhostButtonStyle())
+        .buttonStyle(MixerGhostButtonStyle(compact: compact))
         .fixedSize(horizontal: true, vertical: false)
         .disabled(!enabled)
         .help(help)
