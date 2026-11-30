@@ -5,15 +5,12 @@ import PodLoungeCore
 import PodProducerKit
 import PodStripperKit
 
-enum PendingNavigation: Equatable {
-    case newProject
-    case openProject
-}
-
 /// Owns the open `.podlounge` package and Lounge navigation.
 ///
-/// While a Fixer take is recording, the user stays in Fixer until they press Stop.
-/// Leaving, New, and Open are refused. None of those call Stop.
+/// Back to Lounge does not stop a take. Quit, closing the window, New, Open,
+/// and Open Recent ask first when something is unsaved or a take is still
+/// recording. Save or Don't Save stops the take the same way Stop does.
+/// Cancel leaves it recording.
 @MainActor
 final class ProjectSession: ObservableObject {
     @Published var package: ProjectPackage?
@@ -24,7 +21,6 @@ final class ProjectSession: ObservableObject {
     @Published var missingAssetIDs: Set<String> = []
     @Published var mismatchedAssetIDs: Set<String> = []
     @Published var alertMessage: String?
-    @Published var confirmDiscard = false
     @Published var showAbout = false
     @Published var showThirdPartyNotices = false
     @Published var limiterSettings = LimiterWorkspaceSettings.defaults
@@ -42,9 +38,13 @@ final class ProjectSession: ObservableObject {
     var trimmerExportChoices = TrimmerExportChoices.standard
     /// Bumps when the mixer settings change so Save can light up.
     @Published private(set) var fixerRevision = 0
+    /// Open Recent, newest first. Missing folders are left off.
+    @Published private(set) var recentProjectURLs: [URL] = []
     let fixer = ProducerLoungeModel(suiteName: ClubPodNaming.product)
 
     var navigationLocked: Bool { limiterExporting || stripperRunning || fixerRecording || trimmerExporting }
+    /// New and Open wait out a split or an export. A recording take does not use this lock.
+    var canSwitchProject: Bool { limiterExporting == false && stripperRunning == false && trimmerExporting == false }
 
     /// Set by the Limiter workspace so leaving the card stops playback.
     var endLimiterPlayback: (() -> Void)?
@@ -54,7 +54,9 @@ final class ProjectSession: ObservableObject {
     var stopLimiterPlayback: (() -> Void)?
     let depotPlayer = DepotPreviewPlayer()
 
-    private var pending: PendingNavigation?
+    private var recentList = RecentProjectList()
+    private var recentDefaults: UserDefaults?
+    private var promptingClose = false
     private var savedName = ""
     private var savedNotes: [WorkspaceID: String] = [:]
     private var savedSelection: String?
@@ -64,7 +66,10 @@ final class ProjectSession: ObservableObject {
     /// Display names last written (or loaded). A rename marks the project unsaved.
     private var savedAssetNames: [String: String] = [:]
 
-    init() {
+    init(recentDefaults: UserDefaults = .standard) {
+        self.recentDefaults = recentDefaults
+        recentList = RecentProjectList(defaults: recentDefaults)
+        storeRecents()
         fixer.onRecordingChange = { [weak self] recording in
             self?.fixerRecording = recording
         }
@@ -153,58 +158,55 @@ final class ProjectSession: ObservableObject {
     }
 
     func newProject() {
-        guard !navigationLocked else { return }
-        guard !isDirty else {
-            pending = .newProject
-            confirmDiscard = true
-            return
-        }
+        guard canSwitchProject else { return }
+        guard confirmClose(kind: .switchProject) else { return }
         presentNewPanel()
     }
 
     func openProject() {
-        guard !navigationLocked else { return }
-        guard !isDirty else {
-            pending = .openProject
-            confirmDiscard = true
-            return
-        }
+        guard canSwitchProject else { return }
+        guard confirmClose(kind: .switchProject) else { return }
         presentOpenPanel()
     }
 
-    func discardAndContinue() {
-        discardUnsavedEdits()
-        let action = pending
-        pending = nil
-        confirmDiscard = false
-        switch action {
-        case .newProject: presentNewPanel()
-        case .openProject: presentOpenPanel()
-        case nil: break
-        }
-    }
-
-    func saveAndContinue() {
-        do {
-            try save()
-        } catch {
-            report(error)
-            pending = nil
+    func openRecent(_ url: URL) {
+        guard canSwitchProject else { return }
+        guard confirmClose(kind: .switchProject) else { return }
+        if let message = recentList.rejectIfMissing(path: url.path, fileExists: fileExists) {
+            persistRecents()
+            alertMessage = message
             return
         }
-        let action = pending
-        pending = nil
-        confirmDiscard = false
-        switch action {
-        case .newProject: presentNewPanel()
-        case .openProject: presentOpenPanel()
-        case nil: break
+        guard let root = ProjectPackage.locateRoot(from: url) else {
+            alertMessage = "That folder is not a Lounge project."
+            return
+        }
+        do {
+            let opened = try ProjectPackage.open(at: root)
+            adopt(opened)
+            noteRecent(opened.rootURL)
+        } catch {
+            alertMessage = error.localizedDescription
         }
     }
 
-    func cancelPending() {
-        pending = nil
-        confirmDiscard = false
+    func clearRecentProjects() {
+        recentList.clear()
+        persistRecents()
+    }
+
+    func refreshRecentProjects() {
+        storeRecents()
+    }
+
+    /// Quit, including from the Dock. A clean idle project quits with no alert.
+    func allowQuit() -> Bool {
+        confirmClose(kind: .quit)
+    }
+
+    /// Red close button. Cancel leaves the window open.
+    func allowWindowClose() -> Bool {
+        confirmClose(kind: .closeWindow)
     }
 
     func saveShowingError() {
@@ -264,6 +266,7 @@ final class ProjectSession: ObservableObject {
                 report(error)
             }
             adopt(copy)
+            noteRecent(copy.rootURL)
         } catch {
             report(error)
         }
@@ -602,35 +605,41 @@ final class ProjectSession: ObservableObject {
 
     // MARK: - Private
 
-    private func presentNewPanel() {
+    @discardableResult
+    private func presentNewPanel() -> Bool {
         if UITestMode.enabled {
             guard let path = UITestMode.argument("-UITestProject") else {
                 alertMessage = "UI test project path is missing."
-                return
+                return false
             }
             let folder = ProjectPackage.directoryURL(forPickedURL: URL(fileURLWithPath: path))
             let name = folder.deletingPathExtension().lastPathComponent
             do {
                 let created = try ProjectPackage.create(at: folder, name: name)
                 adopt(created)
+                noteRecent(created.rootURL)
+                return true
             } catch {
                 report(error)
+                return false
             }
-            return
         }
         let panel = NSSavePanel()
         panel.title = "New Lounge Project"
         panel.prompt = "Create"
         panel.nameFieldStringValue = "Untitled Project"
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
         let folder = ProjectPackage.directoryURL(forPickedURL: url)
         let name = folder.deletingPathExtension().lastPathComponent
         do {
             let created = try ProjectPackage.create(at: folder, name: name)
             adopt(created)
+            noteRecent(created.rootURL)
+            return true
         } catch {
             report(error)
+            return false
         }
     }
 
@@ -656,6 +665,7 @@ final class ProjectSession: ObservableObject {
         do {
             let opened = try ProjectPackage.open(at: root)
             adopt(opened)
+            noteRecent(opened.rootURL)
         } catch {
             alertMessage = error.localizedDescription
         }
@@ -916,11 +926,77 @@ final class ProjectSession: ObservableObject {
         }
     }
 
+    private enum CloseKind {
+        case quit
+        case closeWindow
+        case switchProject
+    }
+
+    private var closePolicy: UnsavedClosePolicy {
+        UnsavedClosePolicy(
+            isDirty: isDirty,
+            isRecording: fixerRecording,
+            hasSavedProject: package != nil,
+            projectName: projectName
+        )
+    }
+
+    /// Save panel first, so cancelling it leaves a recording take running.
+    /// Stop runs only after that, and only for Save or Don't Save.
+    @discardableResult
+    private func confirmClose(kind: CloseKind) -> Bool {
+        if promptingClose { return false }
+        let policy = closePolicy
+        guard policy.shouldPrompt else { return true }
+        promptingClose = true
+        defer { promptingClose = false }
+        let choice: UnsavedChoice = UITestMode.enabled ? .dontSave : UnsavedCloseAlert.ask(policy)
+        let plan = UnsavedClose.decide(policy: policy, choice: choice)
+        guard plan.proceed else { return false }
+        if plan.needsSavePanel, presentNewPanel() == false { return false }
+        if plan.stopRecording {
+            fixer.stopTakeForClose()
+        }
+        if plan.writeChanges {
+            do {
+                try save()
+            } catch {
+                report(error)
+                return false
+            }
+        } else if kind != .quit {
+            discardUnsavedEdits()
+        }
+        return true
+    }
+
+    private func fileExists(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: path)
+    }
+
+    private func noteRecent(_ url: URL) {
+        recentList.note(url: url)
+        storeRecents()
+    }
+
+    private func persistRecents() {
+        storeRecents()
+    }
+
+    private func storeRecents() {
+        recentList = recentList.hidingMissing(fileExists: fileExists)
+        if let recentDefaults {
+            recentList.save(to: recentDefaults)
+        }
+        recentProjectURLs = recentList.urls
+    }
+
     private func discardUnsavedEdits() {
         projectName = savedName
         notes = savedNotes
         selectedAssetID = savedSelection
         limiterSettings = savedLimiterSettings
+        trimmerDocument = savedTrimmer
         guard let package else { return }
         package.manifest.projectName = savedName
         package.manifest.selectedAssetID = savedSelection
@@ -934,6 +1010,11 @@ final class ProjectSession: ObservableObject {
             guard current != saved else { continue }
             package.manifest.assets[index].displayName = saved
             fixer.followDepotDisplayName(assetID: id, from: current, to: saved)
+        }
+        fixer.restore(data: savedFixerJSON) { id in
+            guard let asset = package.manifest.assets.first(where: { $0.id == id }) else { return nil }
+            guard package.health(of: asset) == .present else { return nil }
+            return try? package.resolvedURL(for: asset)
         }
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct PodLoungeApp: App {
+    @NSApplicationDelegateAdaptor(LoungeAppDelegate.self) private var appDelegate
     @StateObject private var session = ProjectSession()
 
     var body: some Scene {
@@ -12,16 +13,31 @@ struct PodLoungeApp: App {
                 .environmentObject(session)
                 .environmentObject(session.depotPlayer)
                 .preferredColorScheme(.dark)
+                .onAppear { appDelegate.session = session }
         }
         .defaultSize(width: 1280, height: 840)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Project") { session.newProject() }
                     .keyboardShortcut("n")
-                    .disabled(session.navigationLocked)
+                    .disabled(session.canSwitchProject == false)
                 Button("Open Project…") { session.openProject() }
                     .keyboardShortcut("o")
-                    .disabled(session.navigationLocked)
+                    .disabled(session.canSwitchProject == false)
+                Menu("Open Recent") {
+                    if session.recentProjectURLs.isEmpty {
+                        Button("None") {}
+                            .disabled(true)
+                    } else {
+                        ForEach(session.recentProjectURLs, id: \.path) { url in
+                            Button(recentTitle(url)) { session.openRecent(url) }
+                                .disabled(session.canSwitchProject == false)
+                        }
+                    }
+                    Divider()
+                    Button("Clear Menu") { session.clearRecentProjects() }
+                        .disabled(session.recentProjectURLs.isEmpty)
+                }
             }
             CommandGroup(replacing: .saveItem) {
                 Button("Save Project") { session.saveShowingError() }
@@ -49,5 +65,24 @@ struct PodLoungeApp: App {
                 }
             }
         }
+    }
+
+    private func recentTitle(_ url: URL) -> String {
+        url.deletingPathExtension().lastPathComponent
+    }
+}
+
+/// Quit from the menu or the Dock. The alert runs here, then the app quits or stays.
+@MainActor
+final class LoungeAppDelegate: NSObject, NSApplicationDelegate {
+    weak var session: ProjectSession?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let session else { return .terminateNow }
+        return session.allowQuit() ? .terminateNow : .terminateCancel
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        session?.refreshRecentProjects()
     }
 }

@@ -297,7 +297,8 @@ struct ContentView: View {
     /// so the faders, meters, and inserts can be reached.
     private var loungeScrollingDesk: some View {
         GeometryReader { geo in
-            let fit = DeckWaveformColumn.loungeFit(viewport: geo.size.height)
+            let floor = ChannelStripBayFloor.points(showsRemoveButton: session.hideStripRemoveButton == false)
+            let fit = DeckWaveformColumn.loungeFit(viewport: geo.size.height, bayFloor: floor)
             ScrollView(.vertical, showsIndicators: fit.needsScroll) {
                 fittedSessionDesk(fit)
                     .frame(width: max(0, geo.size.width))
@@ -811,6 +812,11 @@ struct ContentView: View {
         .zIndex(2)
     }
 
+    /// Top-bar Remove Track stays. The Lounge turns off the button on the strip itself.
+    private func stripRemoveIsVisible(_ id: Int) -> Bool {
+        session.hideStripRemoveButton == false && session.canRemoveStrip(id)
+    }
+
     @ViewBuilder
     private func stripView(for id: Int) -> some View {
         if let index = session.voices.firstIndex(where: { $0.id == id }) {
@@ -823,7 +829,7 @@ struct ContentView: View {
                 isSelected: session.selectedChannelID == id,
                 hardwareInputChannels: session.selectedInputChannelCount,
                 isRecording: session.isRecording,
-                canRemove: session.canRemoveStrip(id),
+                canRemove: stripRemoveIsVisible(id),
                 stripHasAudio: session.stripHasAudio(id),
                 allowsLoadedRemoval: session.allowRemovingTracksWithAudio,
                 onSelect: { focusChannel(id) },
@@ -845,7 +851,7 @@ struct ContentView: View {
                 faderDb: $session.stereos[index].faderDb,
                 autoDriven: false,
                 isSelected: session.selectedChannelID == id,
-                canRemove: session.canRemoveStrip(id),
+                canRemove: stripRemoveIsVisible(id),
                 stripHasAudio: session.stripHasAudio(id),
                 allowsLoadedRemoval: session.allowRemovingTracksWithAudio,
                 onSelect: { focusChannel(id) },

@@ -287,6 +287,7 @@ public final class ProducerLoungeModel: ObservableObject {
         session.deEssEngagedOnNewStrips = true
         session.capAllTracksWaveform = true
         session.addSelectedLivesInValet = true
+        session.hideStripRemoveButton = true
         session.onRecordingFlagChanged = { [weak self] recording in
             self?.isRecording = recording
             self?.onRecordingChange?(recording)
@@ -333,6 +334,13 @@ public final class ProducerLoungeModel: ObservableObject {
         ProducerLeaveGate.allowLeave(isRecording: session.isRecording) {
             self.session.stopRecord()
         }
+    }
+
+    /// Same stop as the Stop button. Quit, close, New, and Open call this only
+    /// after the user picks Save or Don't Save. Back to Lounge does not.
+    public func stopTakeForClose() {
+        guard session.isRecording else { return }
+        session.stopRecord()
     }
 
     /// Test seam. Sets the flag without opening the microphone or the engine.

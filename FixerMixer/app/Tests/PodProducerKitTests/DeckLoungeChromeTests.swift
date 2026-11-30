@@ -45,6 +45,7 @@ import Testing
     #expect(model.session.allowHidingDSP)
     #expect(model.session.exportIntoValet)
     #expect(model.session.suppressExportReveal)
+    #expect(model.session.hideStripRemoveButton)
 }
 
 @Test @MainActor func textFocusKeepsSpaceForNotesAndReleasesTheProjectName() {
@@ -175,6 +176,7 @@ import Testing
     #expect(standalone.deEssEngagedOnNewStrips == false)
     #expect(standalone.capAllTracksWaveform == false)
     #expect(standalone.addSelectedLivesInValet == false)
+    #expect(standalone.hideStripRemoveButton == false)
     var quiet = ChannelStripState.voice(slot: 0, speakerNumber: 1, name: "Host")
     standalone.applyNewSpeakerDefaults(to: &quiet)
     #expect(quiet.deess.bypass)
@@ -241,6 +243,39 @@ import Testing
     let maximized = DeckWaveformColumn.loungeFit(viewport: 1100)
     #expect(maximized.needsScroll == false)
     #expect(maximized.wave == DeckWaveformColumn.oneTrack)
+}
+
+@Test func hiddenDSPStillReachesThePan() {
+    let quiet = ChannelStripBayFloor.points(showsRemoveButton: false)
+    let withButton = ChannelStripBayFloor.points(showsRemoveButton: true)
+    #expect(withButton - quiet == ChannelStripBayFloor.removeButton + ChannelStripBayFloor.sectionGap)
+    #expect(quiet > DeckWaveformColumn.minimumBay)
+    #expect(ChannelStripBayFloor.lounge == quiet)
+
+    let room = DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + quiet
+    let fits = DeckWaveformColumn.loungeFit(viewport: room, bayFloor: quiet)
+    #expect(fits.needsScroll == false)
+    #expect(fits.row + 0.1 >= quiet)
+
+    let short = DeckWaveformColumn.loungeFit(viewport: room - 40, bayFloor: quiet)
+    #expect(short.needsScroll)
+    #expect(short.row + 0.1 >= quiet)
+    #expect(short.contentHeight + 0.1 >= short.wave + DeckWaveformColumn.spacing + short.row)
+    #expect(short.contentHeight > room - 40)
+
+    // A desk just taller than the old 564 floor still clips a strip that has the
+    // Remove button. The row has to grow, and the room has to scroll to that row.
+    let desk = DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + DeckWaveformColumn.minimumBay + 20
+    let clipped = DeckWaveformColumn.loungeFit(viewport: desk, bayFloor: withButton)
+    #expect(desk < DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + withButton)
+    #expect(clipped.needsScroll)
+    #expect(clipped.row + 0.1 >= withButton)
+    #expect(clipped.contentHeight > desk)
+}
+
+@Test @MainActor func stripFloorUsesTheLiveFaderAndLinkGap() {
+    #expect(ChannelStripBayFloor.linkGap == ChannelStripView.linkGap)
+    #expect(ChannelStripBayFloor.faderMin == VerticalFader.minSectionHeight)
 }
 
 @Test @MainActor func laterSpeakerStripsInTheLoungeAlsoStartWithDeEssOn() throws {

@@ -486,6 +486,9 @@ final class MixerSession: ObservableObject {
     var capAllTracksWaveform = false
     /// Lounge draws Add Selected in TheValet instead of on this desk.
     var addSelectedLivesInValet = false
+    /// Lounge hides the Remove button on each strip. Remove Track in the top bar stays.
+    /// Standalone leaves this off, so each strip keeps its button.
+    var hideStripRemoveButton = false
     /// Fires after a strip leaves the session so the Lounge can save TheDecks.
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.

@@ -91,6 +91,47 @@ public enum LoungeProjectNameFocus {
     }
 }
 
+/// Shortest bay that still shows the pan. The fader is at its minimum throw.
+/// Standalone keeps using `DeckWaveformColumn.minimumBay`. The Lounge passes this
+/// into `loungeFit`, because a voice strip is taller than that older constant
+/// once the name, the five FX chips, mute, and pan are all on screen.
+enum ChannelStripBayFloor {
+    static let nameRow: CGFloat = 24
+    static let headerGap: CGFloat = 3
+    static let fileRow: CGFloat = 12
+    static let inputRow: CGFloat = 24
+    static let bypassRow: CGFloat = 26
+    static let fxRow: CGFloat = 30
+    static let fxGap: CGFloat = 5
+    static let fxRows: CGFloat = 5
+    static let reorderHint: CGFloat = 12
+    static let muteRow: CGFloat = 28
+    static let panBlock: CGFloat = 30
+    static let removeButton: CGFloat = 22
+    /// Same gap as `ChannelStripView.linkGap`.
+    static let linkGap: CGFloat = 22
+    /// Same throw as `VerticalFader.minSectionHeight` (90 travel + 22 cap + readout and caption).
+    static let faderMin: CGFloat = 146
+    /// Matches the strip's `VStack(spacing: 8)`.
+    static let sectionGap: CGFloat = 8
+    static let stripPadding: CGFloat = 16
+    static let clusterPadding: CGFloat = 8
+    /// Border and font leading, so the pan is not clipped by a point or two.
+    static let clipGuard: CGFloat = 8
+
+    static func points(showsRemoveButton: Bool) -> CGFloat {
+        let header = nameRow + headerGap + fileRow + headerGap + inputRow
+        let fx = fxRows * fxRow + (fxRows - 1) * fxGap + reorderHint
+        var sections = [header, bypassRow, fx, linkGap, faderMin, muteRow, panBlock]
+        if showsRemoveButton { sections.append(removeButton) }
+        let gaps = sectionGap * CGFloat(sections.count - 1)
+        return sections.reduce(0, +) + gaps + stripPadding + clusterPadding + clipGuard
+    }
+
+    /// Lounge hides the per-strip Remove button.
+    static var lounge: CGFloat { points(showsRemoveButton: false) }
+}
+
 /// Waveform column heights. The Lounge cap keeps All Tracks from growing with the lane count.
 enum DeckWaveformColumn {
     static let oneTrack: CGFloat = 140
@@ -113,8 +154,10 @@ enum DeckWaveformColumn {
     }
 
     /// Lounge desk when the window is not tall enough for the full strip.
-    /// One track and All Tracks share the wave cap. The strip row never goes below `minimumBay`.
-    /// If that stack is taller than the room, `needsScroll` is true and the room scrolls.
+    /// One track and All Tracks share the wave cap. The strip row never goes below `bayFloor`.
+    /// If that stack is taller than the room, `needsScroll` is true and the room scrolls
+    /// far enough to reach the pan. Hiding DSP wraps the header into a second line, so the
+    /// desk is shorter than when the panel is open. The row still has to hold the whole strip.
     struct LoungeFit: Equatable {
         var wave: CGFloat
         var row: CGFloat
@@ -128,17 +171,20 @@ enum DeckWaveformColumn {
     /// Matches the selected-channel panel's shortest height, so that column is not the thing that overflows.
     static let panelFloor: CGFloat = 600
 
-    static func loungeFit(viewport: CGFloat) -> LoungeFit {
+    static func loungeFit(viewport: CGFloat, bayFloor: CGFloat = ChannelStripBayFloor.lounge) -> LoungeFit {
         let room = max(0, viewport)
+        let floor = max(0, bayFloor)
         let share = room * loungeWaveFraction
         let wave = min(oneTrack, max(loungeWaveFloor, share))
-        let columnFloor = max(wave + spacing + minimumBay, panelFloor)
+        let stripStack = wave + spacing + floor
+        let columnFloor = max(stripStack, panelFloor)
         if columnFloor <= room + 0.5 {
-            let row = max(minimumBay, room - spacing - wave)
+            let row = max(floor, room - spacing - wave)
             return LoungeFit(wave: wave, row: row, contentHeight: room, needsScroll: false)
         }
-        let row = max(minimumBay, columnFloor - spacing - wave)
-        return LoungeFit(wave: wave, row: row, contentHeight: wave + spacing + row, needsScroll: true)
+        let row = max(floor, columnFloor - spacing - wave)
+        let content = max(columnFloor, wave + spacing + row)
+        return LoungeFit(wave: wave, row: row, contentHeight: content, needsScroll: true)
     }
 }
 
@@ -150,6 +196,9 @@ enum DeckColumnMetrics {
     static var rightWidth: CGFloat { dspWidth + gap + masterWidth }
     /// Slim extras cluster once the DSP column is collapsed.
     static let slimExtrasWidth: CGFloat = 292
+    /// New Track through Show DSP on one line. A second header line shortens the desk
+    /// and was clipping the pan when DSP was hidden.
+    static let oneLineExtras: CGFloat = 600
 }
 
 /// Buttons wrap inside their own column. Each button is drawn once.
@@ -373,9 +422,12 @@ struct DeckLoungeHeader: View {
             }
         }
         .frame(
-            width: dspPanelVisible ? DeckColumnMetrics.rightWidth : DeckColumnMetrics.slimExtrasWidth,
+            minWidth: dspPanelVisible ? DeckColumnMetrics.rightWidth : DeckColumnMetrics.slimExtrasWidth,
+            idealWidth: dspPanelVisible ? DeckColumnMetrics.rightWidth : DeckColumnMetrics.oneLineExtras,
+            maxWidth: dspPanelVisible ? DeckColumnMetrics.rightWidth : .infinity,
             alignment: .trailing
         )
+        .layoutPriority(dspPanelVisible ? 0 : 1)
     }
 
     private var wordmark: some View {

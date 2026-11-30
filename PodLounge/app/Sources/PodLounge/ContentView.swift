@@ -107,6 +107,9 @@ struct ContentView: View {
         .onDisappear {
             removeProjectNameFocusMonitor()
         }
+        .background {
+            WindowCloseCatcher { session.allowWindowClose() }
+        }
         .alert(ClubPodNaming.hubScreenTitle, isPresented: alertIsPresented) {
             Button("OK", role: .cancel) { session.alertMessage = nil }
         } message: {
@@ -124,17 +127,6 @@ struct ContentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(LAMENotice.summary)
-        }
-        .confirmationDialog(
-            "This project has unsaved changes.",
-            isPresented: discardIsPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Save Project") { session.saveAndContinue() }
-            Button("Discard Changes", role: .destructive) { session.discardAndContinue() }
-            Button("Cancel", role: .cancel) { session.cancelPending() }
-        } message: {
-            Text("Save Project writes this project's settings and edits. It does not copy TheValet audio again.")
         }
     }
 
@@ -156,13 +148,6 @@ struct ContentView: View {
         Binding(
             get: { session.showThirdPartyNotices },
             set: { session.showThirdPartyNotices = $0 }
-        )
-    }
-
-    private var discardIsPresented: Binding<Bool> {
-        Binding(
-            get: { session.confirmDiscard },
-            set: { session.confirmDiscard = $0 }
         )
     }
 
@@ -229,11 +214,11 @@ struct ContentView: View {
             Spacer()
             Button("New") { session.newProject() }
                 .buttonStyle(LoungeButtonStyle())
-                .disabled(session.navigationLocked)
+                .disabled(session.canSwitchProject == false)
                 .accessibilityIdentifier("lounge.new")
             Button("Open") { session.openProject() }
                 .buttonStyle(LoungeButtonStyle())
-                .disabled(session.navigationLocked)
+                .disabled(session.canSwitchProject == false)
             Button("Save") { session.saveShowingError() }
                 .buttonStyle(LoungeButtonStyle(prominent: true))
                 .disabled(session.package == nil || !session.isDirty)
