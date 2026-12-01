@@ -6,7 +6,7 @@ import SwiftUI
 /// PodStripper aimed at the selected depot file.
 struct StripperWorkspaceView: View {
     @EnvironmentObject private var session: ProjectSession
-    @StateObject private var model = StripperLoungeModel(chrome: .lounge)
+    @StateObject private var model = StripperLoungeModel(chrome: .lounge, suiteName: ClubPodNaming.product)
     @State private var showNotes = false
 
     var body: some View {
@@ -16,14 +16,7 @@ struct StripperWorkspaceView: View {
                     .buttonStyle(LoungeButtonStyle())
                     .disabled(session.navigationLocked)
                     .accessibilityIdentifier("lounge.back")
-                VStack(alignment: .leading, spacing: 1) {
-                    RoomTitleText(workspace: .stripper, size: 18)
-                    Text("The file selected in TheValet is the source. Dropping a new file imports it. Only Split Into Tracks starts a split.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
+                RoomTitleText(workspace: .stripper, size: 18)
                 Spacer(minLength: 8)
                 Button("Project Notes") { showNotes = true }
                     .buttonStyle(LoungeButtonStyle())

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import PodProducerKit
 
@@ -45,6 +46,9 @@ import Testing
     #expect(model.session.allowHidingDSP)
     #expect(model.session.exportIntoValet)
     #expect(model.session.suppressExportReveal)
+    #expect(model.session.hideStripRemoveButton)
+    #expect(model.session.compactLoungeStrips)
+    #expect(MixerSession().compactLoungeStrips == false)
 }
 
 @Test @MainActor func textFocusKeepsSpaceForNotesAndReleasesTheProjectName() {
@@ -168,4 +172,302 @@ import Testing
     let audio = files.filter { ["wav", "aiff", "aif"].contains($0.pathExtension.lowercased()) }
     #expect(audio.map { $0.deletingPathExtension().lastPathComponent } == ["mix"])
     #expect(try Data(contentsOf: source) == original)
+}
+
+@Test @MainActor func newStripsLeaveDeEssBypassedUntilTheLoungeAsks() {
+    let standalone = MixerSession()
+    #expect(standalone.deEssEngagedOnNewStrips == false)
+    #expect(standalone.capAllTracksWaveform == false)
+    #expect(standalone.addSelectedLivesInValet == false)
+    #expect(standalone.hideStripRemoveButton == false)
+    var quiet = ChannelStripState.voice(slot: 0, speakerNumber: 1, name: "Host")
+    standalone.applyNewSpeakerDefaults(to: &quiet)
+    #expect(quiet.deess.bypass)
+    #expect(quiet.voice.deVerbBypass == false)
+
+    let lounge = MixerSession()
+    lounge.deEssEngagedOnNewStrips = true
+    var engaged = ChannelStripState.voice(slot: 0, speakerNumber: 1, name: "Host")
+    lounge.applyNewSpeakerDefaults(to: &engaged)
+    #expect(engaged.deess.bypass == false)
+
+    var storedOff = engaged
+    storedOff.deess.bypass = true
+    var loaded = engaged
+    MixerMixFile.apply(MixerMixFile.snapshot(storedOff), to: &loaded)
+    #expect(loaded.deess.bypass)
+
+    var storedOn = engaged
+    storedOn.deess.bypass = false
+    var loadedOn = quiet
+    MixerMixFile.apply(MixerMixFile.snapshot(storedOn), to: &loadedOn)
+    #expect(loadedOn.deess.bypass == false)
+}
+
+@Test func allTracksKeepsTheOneTrackHeightWhenTheLoungeCapsIt() {
+    #expect(DeckWaveformColumn.reservedWaveHeight(showAllTracks: false, capAllTracks: false) == DeckWaveformColumn.oneTrack)
+    #expect(DeckWaveformColumn.reservedWaveHeight(showAllTracks: true, capAllTracks: false) == DeckWaveformColumn.allTracks)
+    #expect(DeckWaveformColumn.reservedWaveHeight(showAllTracks: true, capAllTracks: true) == DeckWaveformColumn.oneTrack)
+
+    let open = DeckWaveformColumn.columnHeights(available: 720, showAllTracks: false, capAllTracks: false)
+    let capped = DeckWaveformColumn.columnHeights(available: 720, showAllTracks: true, capAllTracks: true)
+    let growing = DeckWaveformColumn.columnHeights(available: 720, showAllTracks: true, capAllTracks: false)
+    #expect(capped.wave == open.wave)
+    #expect(capped.bay == open.bay)
+    #expect(capped.wave < growing.wave || capped.bay >= DeckWaveformColumn.minimumBay)
+    #expect(capped.bay + 0.1 >= DeckWaveformColumn.minimumBay)
+    #expect(capped.wave + capped.bay <= 720)
+}
+
+@Test func shortLoungeRoomCapsTheWaveAndScrollsTheStrips() {
+    let floor = ChannelStripBayFloor.lounge
+    let two = DeckWaveformColumn.twoLaneBox
+    let three = DeckWaveformColumn.threeLaneBox
+    #expect(two >= DeckWaveformColumn.loungeWaveFloor)
+    #expect(three > two)
+    #expect(DeckWaveformColumn.overviewBox(lanes: 2) == two)
+
+    let tall = DeckWaveformColumn.loungeFit(viewport: 980)
+    #expect(tall.needsScroll == false)
+    #expect(tall.wave == three)
+    #expect(abs(tall.contentHeight - 980) < 0.01)
+    #expect(tall.row >= floor)
+
+    // Two lanes plus the strip are taller than this desk. The waveform shortens
+    // to its floor before the room scrolls. This desk is too short even for that.
+    let laptop = DeckWaveformColumn.loungeFit(viewport: 640)
+    #expect(laptop.needsScroll)
+    #expect(laptop.wave == DeckWaveformColumn.loungeWaveFloor)
+    #expect(laptop.row >= floor)
+    #expect(laptop.contentHeight > 640)
+
+    let tight = DeckWaveformColumn.loungeFit(viewport: 400)
+    #expect(tight.needsScroll)
+    #expect(tight.wave == DeckWaveformColumn.loungeWaveFloor)
+    #expect(tight.row >= floor)
+
+    // One track and All Tracks call this same fit.
+    #expect(DeckWaveformColumn.loungeFit(viewport: 400) == tight)
+
+    let maximized = DeckWaveformColumn.loungeFit(viewport: 1100)
+    #expect(maximized.needsScroll == false)
+    #expect(maximized.wave == three)
+
+    let justFitsTwo = two + DeckWaveformColumn.spacing + floor
+    let atTwo = DeckWaveformColumn.loungeFit(viewport: justFitsTwo)
+    #expect(atTwo.needsScroll == false)
+    #expect(abs(atTwo.wave - two) < 0.01)
+    #expect(atTwo.row + 0.1 >= floor)
+}
+
+@Test func hiddenDSPStillReachesThePan() {
+    let quiet = ChannelStripBayFloor.points(showsRemoveButton: false)
+    let withButton = ChannelStripBayFloor.points(showsRemoveButton: true)
+    #expect(withButton - quiet == ChannelStripBayFloor.removeButton + ChannelStripBayFloor.sectionGap)
+    #expect(quiet > DeckWaveformColumn.minimumBay)
+    #expect(ChannelStripBayFloor.lounge == quiet)
+
+    let room = DeckWaveformColumn.twoLaneBox + DeckWaveformColumn.spacing + quiet
+    let fits = DeckWaveformColumn.loungeFit(viewport: room, bayFloor: quiet)
+    #expect(fits.needsScroll == false)
+    #expect(fits.row + 0.1 >= quiet)
+    #expect(abs(fits.wave - DeckWaveformColumn.twoLaneBox) < 0.01)
+
+    let short = DeckWaveformColumn.loungeFit(viewport: room - 40, bayFloor: quiet)
+    #expect(short.needsScroll == false)
+    #expect(short.row + 0.1 >= quiet)
+    #expect(abs(short.wave - (DeckWaveformColumn.twoLaneBox - 40)) < 0.5)
+    #expect(short.contentHeight + 0.1 >= short.wave + DeckWaveformColumn.spacing + short.row)
+
+    // A desk just taller than the old 564 floor used to clip a strip that has the
+    // Remove button. The waveform gives up height so the row can hold that strip
+    // without scrolling.
+    let desk = DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + DeckWaveformColumn.minimumBay + 20
+    let clipped = DeckWaveformColumn.loungeFit(viewport: desk, bayFloor: withButton)
+    #expect(desk < DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + withButton)
+    #expect(clipped.needsScroll == false)
+    #expect(clipped.row + 0.1 >= withButton)
+    #expect(clipped.wave + 0.5 < DeckWaveformColumn.twoLaneBox)
+    #expect(abs(clipped.contentHeight - desk) < 0.5)
+}
+
+@Test @MainActor func voiceStripMinimumFitsInTheBayFloor() {
+    let host = NSHostingView(rootView: VoiceStripProbe().frame(width: ChannelStripView.stripWidth))
+    host.frame = NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let measured = host.fittingSize.height
+    let allowed = ChannelStripBayFloor.lounge - ChannelStripBayFloor.clusterPadding
+    #expect(measured > 300)
+    #expect(measured <= allowed + 2)
+}
+
+@Test @MainActor func compactLoungeStripIsShorterAndStillReachesThePan() {
+    let standard = ChannelStripBayFloor.lounge
+    let compact = ChannelStripBayFloor.loungeCompact
+    #expect(standard - compact >= 40)
+    #expect(compact > DeckWaveformColumn.minimumBay - 80)
+
+    let full = DeckWaveformColumn.loungeFit(viewport: 720, bayFloor: compact)
+    #expect(full.needsScroll == false)
+    #expect(full.wave == DeckWaveformColumn.twoLaneBox)
+    #expect(full.row + 0.1 >= compact)
+
+    let between = DeckWaveformColumn.loungeFit(viewport: compact + 10 + 120, bayFloor: compact)
+    #expect(between.needsScroll == false)
+    #expect(abs(between.wave - 120) < 0.5)
+    #expect(between.row + 0.1 >= compact)
+
+    let host = NSHostingView(
+        rootView: VoiceStripProbe(compact: true).frame(width: ChannelStripView.stripWidth)
+    )
+    host.frame = NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let measured = host.fittingSize.height
+    let allowed = compact - ChannelStripBayFloor.clusterPadding
+    #expect(measured > 280)
+    #expect(measured <= allowed + 2)
+    #expect(ChannelStripBayFloor.compactFaderMin == VerticalFader.compactMinSectionHeight)
+    #expect(ChannelStripBayFloor.compactLinkGap < ChannelStripView.linkGap)
+}
+
+private struct VoiceStripProbe: View {
+    var compact = false
+    @State private var channel = ChannelStripState.voice(slot: 1, speakerNumber: 1, name: "Host")
+
+    var body: some View {
+        ChannelStripView(
+            channel: $channel,
+            faderDb: Binding(
+                get: { channel.faderDb },
+                set: { channel.faderDb = $0 }
+            ),
+            autoDriven: false,
+            isSelected: true,
+            hardwareInputChannels: 2,
+            onSelect: {},
+            onChange: {},
+            compactVertical: compact
+        )
+        .fixedSize(horizontal: true, vertical: true)
+    }
+}
+
+@Test @MainActor func stripFloorUsesTheLiveFaderAndLinkGap() {
+    #expect(ChannelStripBayFloor.linkGap == ChannelStripView.linkGap)
+    #expect(ChannelStripBayFloor.faderMin == VerticalFader.minSectionHeight)
+}
+
+@Test @MainActor func laterSpeakerStripsInTheLoungeAlsoStartWithDeEssOn() throws {
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("deess-paths-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    func mono(_ name: String) throws -> URL {
+        let url = scratch.appendingPathComponent(name)
+        try WAVIO.write(
+            url: url,
+            buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.1, count: 4_800))
+        )
+        return url
+    }
+
+    let host = try mono("host.wav")
+    let guest = try mono("guest.wav")
+    let third = try mono("third.wav")
+
+    let standalone = MixerSession()
+    standalone.importAudioFiles([host, guest], append: false)
+    #expect(standalone.voices.count == 2)
+    #expect(standalone.voices.allSatisfy { $0.deess.bypass })
+
+    let lounge = MixerSession()
+    lounge.deEssEngagedOnNewStrips = true
+    lounge.importAudioFiles([host, guest], append: false)
+    #expect(lounge.voices.count == 2)
+    #expect(lounge.voices.allSatisfy { $0.deess.bypass == false })
+
+    lounge.voices[0].deess.bypass = true
+    lounge.importAudioFiles([third], append: true)
+    #expect(lounge.voices.count == 3)
+    #expect(lounge.voices[0].deess.bypass)
+    #expect(lounge.voices[1].deess.bypass == false)
+    #expect(lounge.voices[2].deess.bypass == false)
+
+    let folder = scratch.appendingPathComponent("speakers", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for name in ["Speaker_1.wav", "Speaker_2.wav"] {
+        try WAVIO.write(
+            url: folder.appendingPathComponent(name),
+            buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.1, count: 4_800))
+        )
+    }
+    let fromStrip = MixerSession()
+    fromStrip.deEssEngagedOnNewStrips = true
+    fromStrip.loadStripperFolder(folder)
+    #expect(fromStrip.voices.count == 2)
+    #expect(fromStrip.voices.allSatisfy { $0.deess.bypass == false })
+
+    let model = ProducerLoungeModel()
+    model.session.newTrack()
+    model.session.newTrack()
+    #expect(model.session.voices.count == 2)
+    #expect(model.session.voices.allSatisfy { $0.deess.bypass == false })
+    model.session.voices[0].inputChannel = 0
+    let order = model.session.displayChannelOrder
+    model.session.moveChannel(fromID: order[1], toID: order[0])
+    #expect(model.session.voices.allSatisfy { $0.deess.bypass == false })
+
+    model.session.voices[1].deess.bypass = true
+    let saved = model.captureDocument()
+    let restored = ProducerLoungeModel()
+    restored.restore(document: saved) { _ in nil }
+    let keptOn = restored.session.voices.first { $0.speakerNumber == 1 }
+    let keptOff = restored.session.voices.first { $0.speakerNumber == 2 }
+    #expect(keptOn?.deess.bypass == false)
+    #expect(keptOff?.deess.bypass == true)
+
+    let old = MixerSession()
+    old.newTrack()
+    old.newTrack()
+    #expect(old.voices.allSatisfy { $0.deess.bypass })
+    let opened = ProducerLoungeModel()
+    opened.restore(document: old.producerDocument()) { _ in nil }
+    #expect(opened.session.voices.count == 2)
+    #expect(opened.session.voices.allSatisfy { $0.deess.bypass })
+
+    let dropped = ProducerLoungeModel()
+    dropped.importDepotFiles(
+        [ProducerDepotFile(url: host, assetID: "host", displayName: "Host")],
+        append: false
+    )
+    #expect(dropped.session.voices.count == 1)
+    #expect(dropped.session.voices[0].deess.bypass == false)
+    dropped.setRecordingForTest(true)
+    dropped.importDepotFiles(
+        [ProducerDepotFile(url: guest, assetID: "guest", displayName: "Guest")],
+        append: true
+    )
+    #expect(dropped.session.voices.count == 1)
+    dropped.setRecordingForTest(false)
+    dropped.importDepotFiles(
+        [ProducerDepotFile(url: guest, assetID: "guest", displayName: "Guest")],
+        append: true
+    )
+    #expect(dropped.session.voices.count == 2)
+    #expect(dropped.session.voices[1].deess.bypass == false)
 }

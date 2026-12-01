@@ -18,6 +18,10 @@ struct ContentView: View {
     @AppStorage(DepotChrome.hiddenKey) private var depotHidden = false
     @State private var depotDragStart: CGFloat?
     @State private var windowFitReport = ""
+    @State private var projectNameFocusMonitor: Any?
+    @FocusState private var projectNameFocused: Bool
+    /// One-shot for `-UITestAutoOpen`. A second `onAppear` must not create the project again.
+    @State private var didDebugOpen = false
 
     private func depotMax(in containerWidth: CGFloat) -> CGFloat {
         let reserved: CGFloat? = switch session.activeWorkspace {
@@ -91,14 +95,39 @@ struct ContentView: View {
         }
         .onChange(of: session.activeWorkspace) { _, _ in
             session.stopDepotPlayback()
-            DeckTextFocus.resignKeyWindow()
+            releaseProjectNameFocus()
         }
         .onAppear {
-            if UITestMode.argument("-UITestAutoOpen") == "stripper" {
+            installProjectNameFocusMonitor()
+            releaseProjectNameFocus()
+            if didDebugOpen == false, UITestMode.argument("-UITestAutoOpen") == "stripper" {
+                didDebugOpen = true
                 session.newProject()
                 session.importAudio()
                 session.openWorkspace(.stripper)
+            } else if didDebugOpen == false, UITestMode.argument("-UITestAutoOpen") == "decks" {
+                didDebugOpen = true
+                session.newProject()
+                if let raw = UITestMode.argument("-UITestImport") {
+                    let urls = raw.split(separator: ",").map { URL(fileURLWithPath: String($0)) }
+                    session.importFixerURLs(urls)
+                }
+                session.openWorkspace(.fixer)
+                session.alertMessage = nil
             }
+            applyDebugWindowIfAsked()
+            if UITestMode.enabled, CommandLine.arguments.contains("-UITestHideValet") {
+                depotHidden = true
+            }
+            if UITestMode.enabled, CommandLine.arguments.contains("-UITestShowValet") {
+                depotHidden = false
+            }
+        }
+        .onDisappear {
+            removeProjectNameFocusMonitor()
+        }
+        .background {
+            WindowCloseCatcher { session.allowWindowClose() }
         }
         .alert(ClubPodNaming.hubScreenTitle, isPresented: alertIsPresented) {
             Button("OK", role: .cancel) { session.alertMessage = nil }
@@ -109,7 +138,7 @@ struct ContentView: View {
             Button("Third-Party Notices") { session.showThirdPartyNotices = true }
             Button("OK", role: .cancel) {}
         } message: {
-            Text("\(ClubPodNaming.product). Lounge is the hub for TheStrip, TheDecks, TheCut, and TheRoof. TheStrip splits the file selected in TheValet into speaker tracks and music. TheDecks records and mixes. TheCut edits the finished episode and can save a new mix for TheRoof. TheRoof levels the file selected in TheValet and can save a new result. The first time TheDecks records, macOS asks Lounge for the microphone.")
+            Text("\(ClubPodNaming.product). The Lounge is the hub for TheStrip, TheDecks, TheCut, and TheRoof.")
         }
         .alert("Third-Party Notices", isPresented: noticesIsPresented) {
             Button("Show LGPL Text") { LAMENotice.openCopying() }
@@ -117,17 +146,6 @@ struct ContentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(LAMENotice.summary)
-        }
-        .confirmationDialog(
-            "This project has unsaved changes.",
-            isPresented: discardIsPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Save Project") { session.saveAndContinue() }
-            Button("Discard Changes", role: .destructive) { session.discardAndContinue() }
-            Button("Cancel", role: .cancel) { session.cancelPending() }
-        } message: {
-            Text("Save Project writes the manifest, TheCut edits, TheRoof settings, and the TheDecks session. It does not rewrite TheValet audio.")
         }
     }
 
@@ -152,13 +170,6 @@ struct ContentView: View {
         )
     }
 
-    private var discardIsPresented: Binding<Bool> {
-        Binding(
-            get: { session.confirmDiscard },
-            set: { session.confirmDiscard = $0 }
-        )
-    }
-
     private var projectNameBinding: Binding<String> {
         Binding(
             get: { session.projectName },
@@ -169,7 +180,7 @@ struct ContentView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 16) {
             HStack(spacing: 10) {
-                Text("C")
+                Text("P")
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(Color(red: 0.03, green: 0.08, blue: 0.10))
                     .frame(width: 32, height: 32)
@@ -204,9 +215,16 @@ struct ContentView: View {
             )
             .disabled(session.package == nil)
             .frame(maxWidth: 420)
+            .focused($projectNameFocused)
             .accessibilityIdentifier("lounge.projectName")
-            .onSubmit { LoungeProjectNameFocus.release(.submit) }
-            .onExitCommand { LoungeProjectNameFocus.release(.escape) }
+            .onSubmit {
+                LoungeProjectNameFocus.release(.submit)
+                projectNameFocused = false
+            }
+            .onExitCommand {
+                LoungeProjectNameFocus.release(.escape)
+                projectNameFocused = false
+            }
             if session.isDirty {
                 Text("Unsaved")
                     .font(.system(size: 11, weight: .semibold))
@@ -215,11 +233,11 @@ struct ContentView: View {
             Spacer()
             Button("New") { session.newProject() }
                 .buttonStyle(LoungeButtonStyle())
-                .disabled(session.navigationLocked)
+                .disabled(session.canSwitchProject == false)
                 .accessibilityIdentifier("lounge.new")
             Button("Open") { session.openProject() }
                 .buttonStyle(LoungeButtonStyle())
-                .disabled(session.navigationLocked)
+                .disabled(session.canSwitchProject == false)
             Button("Save") { session.saveShowingError() }
                 .buttonStyle(LoungeButtonStyle(prominent: true))
                 .disabled(session.package == nil || !session.isDirty)
@@ -264,6 +282,64 @@ struct ContentView: View {
             depotDragStart = nil
         }
     }
+
+    /// `-UITestWindow 1280x800` while `-UITestMode` is on. A normal launch never passes it.
+    private func applyDebugWindowIfAsked() {
+        guard UITestMode.enabled, let spec = UITestMode.argument("-UITestWindow") else { return }
+        let parts = spec.lowercased().split(separator: "x")
+        guard parts.count == 2, let width = Double(parts[0]), let height = Double(parts[1]),
+              width >= 200, height >= 200 else { return }
+        DispatchQueue.main.async {
+            guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
+            let titleBar = max(0, window.frame.height - window.contentLayoutRect.height)
+            var frame = window.frame
+            frame.size = NSSize(width: width, height: height + titleBar)
+            if let visible = (window.screen ?? NSScreen.main)?.visibleFrame {
+                frame.origin.x = visible.midX - frame.width / 2
+                frame.origin.y = visible.midY - frame.height / 2
+                if frame.maxX > visible.maxX { frame.origin.x = visible.maxX - frame.width }
+                if frame.minX < visible.minX { frame.origin.x = visible.minX }
+                if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
+                if frame.minY < visible.minY { frame.origin.y = visible.minY }
+            }
+            window.setFrame(frame, display: true)
+        }
+    }
+
+    /// The name field stays quiet until it is clicked. Opening a room must not leave it editing,
+    /// or Space types a space instead of playing in TheCut and TheRoof.
+    private func releaseProjectNameFocus() {
+        projectNameFocused = false
+        DeckTextFocus.resignKeyWindow()
+        Task { @MainActor in
+            projectNameFocused = false
+            DeckTextFocus.resignKeyWindow()
+            Task { @MainActor in
+                projectNameFocused = false
+                DeckTextFocus.resignKeyWindow()
+            }
+        }
+    }
+
+    private func installProjectNameFocusMonitor() {
+        guard projectNameFocusMonitor == nil else { return }
+        projectNameFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard let content = event.window?.contentView else { return event }
+            let point = content.convert(event.locationInWindow, from: nil)
+            let hit = content.hitTest(point)
+            if DeckTextFocus.hitIsTextInput(hit) { return event }
+            DeckTextFocus.resign(in: event.window)
+            DispatchQueue.main.async { projectNameFocused = false }
+            return event
+        }
+    }
+
+    private func removeProjectNameFocusMonitor() {
+        if let projectNameFocusMonitor {
+            NSEvent.removeMonitor(projectNameFocusMonitor)
+            self.projectNameFocusMonitor = nil
+        }
+    }
 }
 
 struct LoungeHomeView: View {
@@ -290,21 +366,6 @@ struct LoungeHomeView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
                 .frame(width: canvas.width, height: canvas.height)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("WORKSPACES")
-                    .font(.system(size: 11, weight: .semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(LoungeTheme.textDim)
-                Text("Click a card to fill this window. Return to the Lounge to switch. Any order.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(LoungeTheme.textDim)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .padding(.horizontal, LoungeHomeLayout.contentPadding)
-            .padding(.top, LoungeHomeLayout.contentPadding)
-            .accessibilityIdentifier("lounge.workspacesHeading")
-
             homeCard(layout, index: 0)
             homeCard(layout, index: 1)
             homeCard(layout, index: 2)
@@ -313,6 +374,8 @@ struct LoungeHomeView: View {
         .frame(width: canvas.width, height: canvas.height, alignment: .topLeading)
     }
 
+    /// `offset` keeps the click on the card you see. `position` let a later card's
+    /// picture (TheRoof, drawn on top) catch clicks meant for TheDecks.
     @ViewBuilder
     private func homeCard(_ layout: LoungeHomeLayout, index: Int) -> some View {
         let rooms = Array(WorkspaceID.allCases)
@@ -323,7 +386,9 @@ struct LoungeHomeView: View {
             }
             .disabled(session.navigationLocked)
             .frame(width: cell.width, height: cell.height)
-            .position(x: cell.x + cell.width / 2, y: cell.y + cell.height / 2)
+            .contentShape(Rectangle())
+            .clipShape(Rectangle())
+            .offset(x: cell.x, y: cell.y)
         }
     }
 }
@@ -334,56 +399,61 @@ struct WorkspaceCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        RoomTitleText(workspace: workspace, size: 22)
-                        Text(workspace.subtitle)
-                            .font(.system(size: 12))
-                            .foregroundStyle(LoungeTheme.textDim)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                    .layoutPriority(1)
-                    Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    RoomTitleText(workspace: workspace, size: 20)
+                    Text(workspace.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(LoungeTheme.textDim)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                 }
                 cardBody
-                    .layoutPriority(-1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text("Open workspace  →")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(LoungeTheme.cyan)
-                    .lineLimit(1)
-                    .layoutPriority(1)
             }
-            .padding(12)
+            .padding(8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .loungePanel(stroke: LoungeTheme.cyan.opacity(0.7))
         }
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .accessibilityLabel("\(workspace.title). \(workspace.subtitle)")
         .accessibilityIdentifier("lounge.card.\(workspace.rawValue)")
     }
 
     @ViewBuilder
     private var cardBody: some View {
-        if workspace == .trimmer {
+        if let name = workspace.screenshotResourceName, let image = CardArt.image(named: name) {
+            ScreenshotCardBody(image: image)
+        } else if workspace == .trimmer {
             TheCutCardArt()
-        } else if let name = workspace.screenshotResourceName {
-            ScreenshotCardBody(name: name)
+        } else {
+            ZStack {
+                HomeCardLetterbox.color
+                Text("Screenshot is missing from the app bundle.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(LoungeTheme.textDim)
+                    .multilineTextAlignment(.center)
+                    .padding()
+            }
         }
     }
 }
 
-/// Drawn timeline thumbnail. TheCut has no product screenshot.
+/// Same dark fill behind every home-card picture, including the bars when the card is not the picture's shape.
+enum HomeCardLetterbox {
+    static let color = Color(red: 0.03, green: 0.06, blue: 0.09)
+}
+
+/// Drawn timeline thumbnail. Shown for TheCut until trimmer-card.png is in the app bundle.
 struct TheCutCardArt: View {
     var body: some View {
         Canvas { context, size in
             let panel = CGRect(x: 0, y: 0, width: size.width, height: size.height)
             context.fill(
                 Path(roundedRect: panel, cornerRadius: 8),
-                with: .color(Color(red: 0.03, green: 0.06, blue: 0.09))
+                with: .color(HomeCardLetterbox.color)
             )
             let laneHeight = size.height / 3
             for index in 0..<3 {
@@ -415,23 +485,21 @@ struct TheCutCardArt: View {
 }
 
 struct ScreenshotCardBody: View {
-    let name: String
+    let image: NSImage
 
     var body: some View {
-        if let image = CardArt.image(named: name) {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ZStack {
-                Color.black.opacity(0.35)
-                Text("Screenshot is missing from the app bundle.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(LoungeTheme.textDim)
-                    .multilineTextAlignment(.center)
-                    .padding()
+        GeometryReader { geo in
+            let fit = CardScreenshotFit.fittedRect(image: image.size, in: geo.size)
+            ZStack(alignment: .topLeading) {
+                HomeCardLetterbox.color
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: max(0, fit.width), height: max(0, fit.height))
+                    .offset(x: fit.minX, y: fit.minY)
             }
         }
+        .clipped()
+        .accessibilityHidden(true)
     }
 }

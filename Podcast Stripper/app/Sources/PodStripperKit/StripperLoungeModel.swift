@@ -37,6 +37,8 @@ public struct StripperFinishedJob: Equatable, Sendable {
 @MainActor
 public final class StripperLoungeModel: ObservableObject {
     public let chrome: StripperChrome
+    /// On-screen suite name for About. Standalone stays ClubPod. Lounge passes its own.
+    public let suiteName: String
     @Published public var inputURL: URL?
     @Published public var inputTitle = ""
     @Published public var inputDetail = ""
@@ -62,8 +64,14 @@ public final class StripperLoungeModel: ObservableObject {
     public var onDiscardNaming: (() -> Void)?
     public var onRunningChange: ((Bool) -> Void)?
 
-    public init(chrome: StripperChrome) {
+    public init(chrome: StripperChrome, suiteName: String = "ClubPod") {
         self.chrome = chrome
+        self.suiteName = suiteName
+    }
+
+    /// The Lounge always saves into TheValet, so it does not show a folder picker.
+    public static func showsChooseButton(inLounge: Bool) -> Bool {
+        inLounge == false
     }
 
     public var saveToLabel: String {

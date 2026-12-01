@@ -21,11 +21,12 @@ public enum WorkspaceID: String, CaseIterable, Identifiable, Codable, Sendable {
         }
     }
 
+    /// Bundled card art. TheCut uses `trimmer-card` when that PNG is in the app, and a drawn stand-in when it is not.
     public var screenshotResourceName: String? {
         switch self {
         case .stripper: "stripper-card"
         case .fixer: "fixer-card"
-        case .trimmer: nil
+        case .trimmer: "trimmer-card"
         case .limiter: "limiter-card"
         }
     }
@@ -44,9 +45,9 @@ public enum WorkspaceID: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
-/// ClubPod is the suite. Lounge is the hub screen, not another name for ClubPod.
+/// PodParlor is the suite. Lounge is the hub screen, not another name for PodParlor.
 public enum ClubPodNaming {
-    public static let product = "ClubPod"
+    public static let product = "PodParlor"
     /// Title of the hub screen. This is not the product name.
     public static let hubScreenTitle = "Lounge"
 

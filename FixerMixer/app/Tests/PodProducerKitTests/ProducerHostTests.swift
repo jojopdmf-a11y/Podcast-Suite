@@ -3,6 +3,19 @@ import Foundation
 import Testing
 @testable import PodProducerKit
 
+@Test @MainActor func loungeTurnsOnTheDeskFlagsStandaloneLeavesOff() {
+    let standalone = MixerSession()
+    #expect(standalone.deEssEngagedOnNewStrips == false)
+    #expect(standalone.capAllTracksWaveform == false)
+    #expect(standalone.addSelectedLivesInValet == false)
+    #expect(standalone.compactLoungeStrips == false)
+    let lounge = ProducerLoungeModel()
+    #expect(lounge.session.deEssEngagedOnNewStrips)
+    #expect(lounge.session.capAllTracksWaveform)
+    #expect(lounge.session.addSelectedLivesInValet)
+    #expect(lounge.session.compactLoungeStrips)
+}
+
 @Test @MainActor func leaveWhileRecordingDoesNotStop() {
     let model = ProducerLoungeModel()
     model.setRecordingForTest(true)
@@ -221,6 +234,15 @@ import Testing
     #expect(ProducerTrackControls.toggledReorder(true, hasSession: false, isRecording: false))
 }
 
+@Test @MainActor func loungeHostCanNameTheSuite() {
+    let standaloneDefault = ProducerLoungeModel()
+    #expect(standaloneDefault.suiteName == "ClubPod")
+    #expect(standaloneDefault.session.permissionSuiteName == "ClubPod")
+    let lounge = ProducerLoungeModel(suiteName: "PodParlor")
+    #expect(lounge.suiteName == "PodParlor")
+    #expect(lounge.session.permissionSuiteName == "PodParlor")
+}
+
 @Test func theDecksWordmarkIsPartOfClubPod() {
     #expect(DeckWordmark.quiet == "The")
     #expect(DeckWordmark.name == "Decks")
@@ -228,6 +250,8 @@ import Testing
     #expect(DeckWordmark.joined.contains(" ") == false)
     #expect(DeckWordmark.suite == "ClubPod")
     #expect(CougarCalcBrand.suiteName == "ClubPod")
+    #expect(CougarCalcBrand.partOfLine() == "Part of ClubPod")
+    #expect(CougarCalcBrand.partOfLine(suiteName: "PodParlor") == "Part of PodParlor")
     #expect(ProducerTrackControls.newTrackTitle == "New Track")
     #expect(ProducerTrackControls.removeTrackTitle == "Remove Track")
     #expect(ProducerTrackControls.reorderTitle == "Reorder")
@@ -367,6 +391,9 @@ import Testing
     #expect(DeckStatusCopy.openSettingsTitle == "Open Settings")
     #expect(DeckStatusCopy.microphoneDenied(appName: "Lounge").contains("Turn on Lounge"))
     #expect(DeckStatusCopy.microphoneDenied(appName: "TheDecks").contains("Turn on TheDecks"))
+    #expect(DeckStatusCopy.microphoneDenied(appName: "TheDecks").hasPrefix("ClubPod"))
+    #expect(DeckStatusCopy.microphoneDenied(appName: "Lounge", suiteName: "PodParlor").hasPrefix("PodParlor"))
+    #expect(DeckStatusCopy.microphoneDenied(appName: "Lounge", suiteName: "PodParlor").contains("Turn on Lounge"))
 }
 
 @Test func deniedMicrophoneGateNamesTheApp() {
@@ -375,6 +402,10 @@ import Testing
     #expect(MicrophoneGate.decide(status: .restricted, appName: "TheDecks") == .denied(DeckStatusCopy.microphoneDenied(appName: "TheDecks")))
     #expect(MicrophoneGate.decide(status: .notDetermined, appName: "Lounge") == .request)
     #expect(MicrophoneGate.decide(status: .authorized, appName: "Lounge") == .proceed)
+    #expect(
+        MicrophoneGate.decide(status: .denied, appName: "Lounge", suiteName: "PodParlor")
+            == .denied(DeckStatusCopy.microphoneDenied(appName: "Lounge", suiteName: "PodParlor"))
+    )
 }
 
 @Test func microphoneSettingsOpensThePrivacyPane() {

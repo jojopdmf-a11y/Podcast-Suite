@@ -6,7 +6,7 @@ import Testing
     #expect(WorkspaceID.allCases == [.stripper, .fixer, .trimmer, .limiter])
 
     // Home area when the window content is about 1024×576 and the depot
-    // uses its default width. The heading band sits above the four cards.
+    // uses its default width. The four cards fill that area.
     let withDepot = CGSize(width: 1024 - 332, height: 576 - 80)
     let layout = LoungeHomeLayout.fitting(withDepot)
     #expect(layout.needsScroll == false)
@@ -23,11 +23,17 @@ import Testing
     #expect(roof.x == decks.x)
     #expect(cut.y == roof.y)
     #expect(cut.y > strip.y)
+    #expect(strip.y == LoungeHomeLayout.contentPadding)
 
     let withoutDepot = LoungeHomeLayout.fitting(CGSize(width: 1024, height: 576 - 80))
     #expect(withoutDepot.needsScroll == false)
     expectEqualCells(withoutDepot, inside: CGSize(width: 1024, height: 576 - 80))
     #expect(withoutDepot.cells[0].width > layout.cells[0].width)
+
+    // Wide board (TheValet hidden) and narrow board (TheValet open).
+    // The top-right card is TheDecks, including the edge that faces TheRoof.
+    expectRoomHits(layout)
+    expectRoomHits(withoutDepot)
 
     let tiny = LoungeHomeLayout.fitting(CGSize(width: 200, height: 160))
     #expect(tiny.needsScroll)
@@ -36,6 +42,27 @@ import Testing
         $0.width >= LoungeHomeLayout.minimumCellWidth - 0.01
             && $0.height >= LoungeHomeLayout.minimumCellHeight - 0.01
     })
+}
+
+private func expectRoomHits(_ layout: LoungeHomeLayout) {
+    let rooms = Array(WorkspaceID.allCases)
+    #expect(rooms[1] == .fixer)
+    for index in layout.cells.indices {
+        let cell = layout.cells[index]
+        let samples = [
+            CGPoint(x: cell.x + cell.width / 2, y: cell.y + cell.height / 2),
+            CGPoint(x: cell.x + 4, y: cell.y + 4),
+            CGPoint(x: cell.x + cell.width - 4, y: cell.y + cell.height - 4),
+        ]
+        for point in samples {
+            #expect(layout.roomIndex(at: point) == index)
+        }
+        let other = layout.cells.filter { $0 != cell }
+        #expect(other.allSatisfy { candidate in
+            let rect = CGRect(x: candidate.x, y: candidate.y, width: candidate.width, height: candidate.height)
+            return rect.contains(CGPoint(x: cell.x + cell.width / 2, y: cell.y + cell.height / 2)) == false
+        })
+    }
 }
 
 private func expectEqualCells(_ layout: LoungeHomeLayout, inside size: CGSize) {

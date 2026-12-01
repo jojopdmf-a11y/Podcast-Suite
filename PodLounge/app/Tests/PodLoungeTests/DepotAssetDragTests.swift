@@ -33,6 +33,15 @@ import UniformTypeIdentifiers
     #expect(loaded == "asset-42")
 }
 
+@Test func valetDropOntoTheDecksNeedsAnAssetAndAQuietTake() {
+    #expect(DeckDepotDrop.canAdd(assetID: "asset-42", isRecording: false))
+    #expect(DeckDepotDrop.canAdd(assetID: "  asset-42  ", isRecording: false))
+    #expect(DeckDepotDrop.canAdd(assetID: "asset-42", isRecording: true) == false)
+    #expect(DeckDepotDrop.canAdd(assetID: nil, isRecording: false) == false)
+    #expect(DeckDepotDrop.canAdd(assetID: "   ", isRecording: false) == false)
+    #expect(DeckDepotDrop.canAdd(assetID: "", isRecording: false) == false)
+}
+
 @Test func dropXBecomesATimelineTime() {
     #expect(DepotAssetDrag.timelineSeconds(dropX: 80, pixelsPerSecond: 8) == 10)
     #expect(DepotAssetDrag.timelineSeconds(dropX: 0, pixelsPerSecond: 10) == 0)

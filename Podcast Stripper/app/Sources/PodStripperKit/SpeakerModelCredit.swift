@@ -5,6 +5,13 @@ public extension Notification.Name {
 }
 
 enum SpeakerModelCredit {
+    static let defaultSuiteName = "ClubPod"
+
+    /// On-screen suite line. Standalone keeps ClubPod. Lounge passes its own name.
+    static func partOfLine(suiteName: String = defaultSuiteName) -> String {
+        "Part of \(suiteName)"
+    }
+
     static let full = """
     Speaker detection uses pyannote/speaker-diarization-community-1. \
     The model is included with this app. Its license is Creative Commons \
@@ -22,6 +29,7 @@ enum SpeakerModelCredit {
 }
 
 struct AboutStripperView: View {
+    var suiteName: String = SpeakerModelCredit.defaultSuiteName
     @Environment(\.dismiss) private var dismiss
 
     private var appVersion: String {
@@ -38,7 +46,7 @@ struct AboutStripperView: View {
             StripperTheme.windowBackground.ignoresSafeArea()
             VStack(alignment: .leading, spacing: 14) {
                 QuietTheTitle(name: "Strip", size: 22, color: StripperTheme.cyan)
-                Text("Part of ClubPod")
+                Text(SpeakerModelCredit.partOfLine(suiteName: suiteName))
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(StripperTheme.textSecondary)
                 Text("Version \(appVersion)")

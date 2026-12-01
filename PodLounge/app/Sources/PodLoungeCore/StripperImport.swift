@@ -16,7 +16,7 @@ extension ProjectPackage {
 
     /// Copies every track into `depot/results` and stores `speakers.json` beside
     /// the workspace, not as a depot file. Selection is never changed.
-    /// A failure before the manifest save leaves no new tracks and no metadata.
+    /// A failure before the project file is saved leaves no new tracks and no metadata.
     public func importStripperGroup(
         tracks: [StripperTrackImport],
         speakersJSON: URL,

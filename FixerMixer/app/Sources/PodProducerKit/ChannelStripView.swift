@@ -168,6 +168,10 @@ struct VerticalFader: View {
     static let stackSpacing: CGFloat = 4
     static var columnChrome: CGFloat { readoutHeight + captionHeight + stackSpacing * 2 }
     static var minSectionHeight: CGFloat { minTrackHeight + columnChrome }
+    /// Lounge strips. Standalone keeps `minTravel` (90).
+    static let compactMinTravel: CGFloat = 78
+    static var compactMinTrackHeight: CGFloat { compactMinTravel + capHeight }
+    static var compactMinSectionHeight: CGFloat { compactMinTrackHeight + columnChrome }
 
     private let fixedTrackHeight: CGFloat = 110
     private let capWidth: CGFloat = 28
@@ -543,6 +547,8 @@ private struct FaderCap: View {
 private struct CenterOutPanSlider: View {
     @Binding var pan: Float
 
+    var trackHeight: CGFloat = 16
+
     private var panReadout: Int {
         Int((pan * 50).rounded())
     }
@@ -632,7 +638,7 @@ private struct CenterOutPanSlider: View {
                 )
                 .onTapGesture(count: 2) { pan = 0 }
             }
-            .frame(height: 16)
+            .frame(height: trackHeight)
         }
         .help("Pan L/R (−50…+50). Double-click to center.")
     }
@@ -887,6 +893,8 @@ struct ChannelStripView: View {
     var isReorderDropTarget: Bool = false
     var onReorderDrop: ((Int) -> Void)? = nil
     var onReorderTargeted: ((Bool) -> Void)? = nil
+    /// Lounge tightens the gaps so a full window shows the pan. Standalone leaves this off.
+    var compactVertical: Bool = false
 
     /// 15% narrower than the original 156pt desk.
     static let stripWidth: CGFloat = 133
@@ -909,9 +917,21 @@ struct ChannelStripView: View {
     /// Speaker and stereo strips. Double-click the name. The session stores it.
     private var canRename: Bool { true }
 
+    private var sectionSpacing: CGFloat { compactVertical ? ChannelStripBayFloor.compactSectionGap : 8 }
+    private var headerSpacing: CGFloat { compactVertical ? ChannelStripBayFloor.compactHeaderGap : 3 }
+    private var fxSpacing: CGFloat { compactVertical ? ChannelStripBayFloor.compactFxGap : 5 }
+    private var stripInset: CGFloat { compactVertical ? 6 : 8 }
+    private var activeLinkGap: CGFloat { compactVertical ? ChannelStripBayFloor.compactLinkGap : Self.linkGap }
+    private var faderFloor: CGFloat {
+        compactVertical ? VerticalFader.compactMinSectionHeight : VerticalFader.minSectionHeight
+    }
+    private var faderTrackFloor: CGFloat {
+        compactVertical ? VerticalFader.compactMinTrackHeight : VerticalFader.minTrackHeight
+    }
+
     var body: some View {
-        VStack(spacing: 8) {
-            VStack(spacing: 3) {
+        VStack(spacing: sectionSpacing) {
+            VStack(spacing: headerSpacing) {
                 HStack(alignment: .center, spacing: 4) {
                     channelNameLabel
                     Spacer(minLength: 2)
@@ -958,7 +978,7 @@ struct ChannelStripView: View {
             }
 
             // FX chips — drag to reorder this channel’s DSP chain
-            VStack(spacing: 5) {
+            VStack(spacing: fxSpacing) {
                 ForEach(channel.dspOrder) { slot in
                     FXRow(
                         title: slot.title,
@@ -1008,7 +1028,7 @@ struct ChannelStripView: View {
                 Spacer(minLength: 0)
             } else {
                 Color.clear
-                    .frame(height: Self.linkGap)
+                    .frame(height: activeLinkGap)
                     .background {
                         GeometryReader { geo in
                             Color.clear.preference(
@@ -1061,13 +1081,16 @@ struct ChannelStripView: View {
                 }
             }
 
-            CenterOutPanSlider(pan: Binding(
-                get: { channel.pan },
-                set: {
-                    channel.pan = $0
-                    onChange()
-                }
-            ))
+            CenterOutPanSlider(
+                pan: Binding(
+                    get: { channel.pan },
+                    set: {
+                        channel.pan = $0
+                        onChange()
+                    }
+                ),
+                trackHeight: compactVertical ? 14 : 16
+            )
 
             if canRemove {
                 Button("REMOVE") { confirmRemove = true }
@@ -1102,7 +1125,7 @@ struct ChannelStripView: View {
                     }
             }
         }
-        .padding(8)
+        .padding(stripInset)
         .frame(width: Self.stripWidth, alignment: .top)
         .frame(maxHeight: .infinity, alignment: .top)
         .background {
@@ -1154,22 +1177,22 @@ struct ChannelStripView: View {
         let autoExtra: CGFloat = (autoDriven && autoGainDb != nil) ? 14 : 0
         return Group {
             if let pinned = alignedFaderSectionHeight {
-                faderColumn(sectionHeight: max(VerticalFader.minSectionHeight, pinned), autoExtra: autoExtra)
-                    .frame(height: max(VerticalFader.minSectionHeight, pinned), alignment: .top)
+                faderColumn(sectionHeight: max(faderFloor, pinned), autoExtra: autoExtra)
+                    .frame(height: max(faderFloor, pinned), alignment: .top)
             } else {
                 GeometryReader { geo in
                     faderColumn(sectionHeight: geo.size.height, autoExtra: autoExtra)
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .preference(key: StripFaderSectionKey.self, value: geo.size.height)
                 }
-                .frame(minHeight: VerticalFader.minSectionHeight + autoExtra, maxHeight: .infinity)
+                .frame(minHeight: faderFloor + autoExtra, maxHeight: .infinity)
             }
         }
     }
 
     private func faderColumn(sectionHeight: CGFloat, autoExtra: CGFloat) -> some View {
         let track = max(
-            VerticalFader.minTrackHeight,
+            faderTrackFloor,
             sectionHeight - VerticalFader.columnChrome - autoExtra
         )
         return VStack(spacing: 2) {
@@ -1355,7 +1378,7 @@ struct ChannelStripView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
+                .padding(.vertical, compactVertical ? 5 : 6)
                 .foregroundStyle(plate.text)
                 .background { DSPBevelPlate(lit: lit, kind: kind) }
         }
@@ -1689,13 +1712,15 @@ struct OverviewWaveformView: View {
     var onSeek: (Double) -> Void
     var onFocusLane: (Int) -> Void
     var onShowOne: () -> Void
+    /// Lounge fills the height it is given and scrolls extra lanes. Standalone leaves this off.
+    var locksToParent: Bool = false
 
     @State private var draggingLane: Int?
     @State private var didSeek = false
 
     private let nameWidth: CGFloat = 78
-    private let laneHeight: CGFloat = 44
-    private let laneGap: CGFloat = 4
+    private let laneHeight: CGFloat = DeckWaveformColumn.overviewLane
+    private let laneGap: CGFloat = DeckWaveformColumn.overviewLaneGap
     /// Extra lanes scroll inside this box so Mixer stays on screen.
     private let maxStackHeight: CGFloat = 220
 
@@ -1729,20 +1754,35 @@ struct OverviewWaveformView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
 
-            GeometryReader { geo in
-                ScrollView(.vertical, showsIndicators: stackHeight > geo.size.height + 1) {
-                    VStack(spacing: laneGap) {
-                        ForEach(lanes) { lane in
-                            laneRow(lane)
-                        }
+            if locksToParent {
+                GeometryReader { geo in
+                    let overflows = stackHeight > geo.size.height + 1
+                    ScrollView(.vertical) {
+                        laneStack
+                    }
+                    .scrollIndicators(overflows ? .visible : .automatic, axes: .vertical)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                }
+            } else {
+                GeometryReader { geo in
+                    ScrollView(.vertical, showsIndicators: stackHeight > geo.size.height + 1) {
+                        laneStack
                     }
                 }
+                .frame(maxHeight: min(stackHeight, maxStackHeight))
             }
-            .frame(maxHeight: min(stackHeight, maxStackHeight))
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .mixerPanel()
+    }
+
+    private var laneStack: some View {
+        VStack(spacing: laneGap) {
+            ForEach(lanes) { lane in
+                laneRow(lane)
+            }
+        }
     }
 
     private func laneRow(_ lane: MixerWaveformLane) -> some View {

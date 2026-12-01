@@ -480,10 +480,24 @@ final class MixerSession: ObservableObject {
     var allowHidingDSP = false
     /// Lounge export starts with only the Complete 2-mix checked and writes into TheValet.
     var exportIntoValet = false
+    /// Lounge engages De-Ess on a new speaker strip. Standalone leaves the bypass default.
+    var deEssEngagedOnNewStrips = false
+    /// Lounge keeps All Tracks about as tall as one waveform so the strips stay on screen.
+    var capAllTracksWaveform = false
+    /// Lounge draws Add Selected in TheValet instead of on this desk.
+    var addSelectedLivesInValet = false
+    /// Lounge hides the Remove button on each strip. Remove Track in the top bar stays.
+    /// Standalone leaves this off, so each strip keeps its button.
+    var hideStripRemoveButton = false
+    /// Lounge tightens strip spacing so a full window reaches the pan without scrolling.
+    /// Standalone leaves this off.
+    var compactLoungeStrips = false
     /// Fires after a strip leaves the session so the Lounge can save TheDecks.
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.
     var permissionAppName = "TheDecks"
+    /// Suite name in that same sentence. Standalone stays ClubPod. Lounge passes its own.
+    var permissionSuiteName = "ClubPod"
     var microphoneAccess = MicrophoneAccess.live
     /// True while the denied-mic status should offer the Settings button.
     @Published var microphoneSettingsVisible = false
@@ -617,6 +631,12 @@ final class MixerSession: ObservableObject {
         adoptInterfaceSampleRateIfEmpty()
     }
 
+    /// New speaker strips only. A saved mix still applies its own De-Ess bypass after this.
+    func applyNewSpeakerDefaults(to channel: inout ChannelStripState) {
+        guard deEssEngagedOnNewStrips, channel.isStereo == false else { return }
+        channel.deess.bypass = false
+    }
+
     /// Empty mixer follows the INPUT box (Dante 96 kHz stays 96 kHz). Loaded files keep their own rate.
     func adoptInterfaceSampleRateIfEmpty() {
         guard mixerOpen, frameCount == 0, !isRecording, !isRecordStandby, !isPlaying else { return }
@@ -720,6 +740,7 @@ final class MixerSession: ObservableObject {
         }
         let n = voices.count + 1
         var ch = ChannelStripState.voice(slot: voices.count, speakerNumber: n, name: "SPK \(n)")
+        applyNewSpeakerDefaults(to: &ch)
         if let hw = MixerHardwareInput.hardwareChannel(inputNumber: n, channelCount: selectedInputChannelCount) {
             ch.inputChannel = hw
         }
@@ -1352,6 +1373,7 @@ final class MixerSession: ObservableObject {
             let mapped = try StripperFolderLoader.load(folder: folder)
             voices = mapped.speakers.enumerated().map { slot, item in
                 var ch = ChannelStripState.voice(slot: slot, speakerNumber: item.number)
+                applyNewSpeakerDefaults(to: &ch)
                 ch.fileURL = item.url
                 return ch
             }
@@ -1520,6 +1542,7 @@ final class MixerSession: ObservableObject {
                 speakerNumber: slot + 1,
                 name: pendingStripName(for: url) ?? MixerAudioIO.displayName(url: url)
             )
+            applyNewSpeakerDefaults(to: &ch)
             ch.fileURL = url
             ch.depotAssetID = assetID(for: url)
             nextVoices.append(ch)
@@ -1566,6 +1589,11 @@ final class MixerSession: ObservableObject {
             ch.eq = kept.eq
             ch.para = kept.para
             ch.deess = kept.deess
+            // A strip that was already on the desk keeps the De-Ess the user saved.
+            // A strip this import just added gets the Lounge default again after the rebuild.
+            if i >= startedVoices {
+                applyNewSpeakerDefaults(to: &ch)
+            }
             ch.voice = kept.voice
             ch.dspOrder = kept.dspOrder
             ch.inputChannel = kept.inputChannel
@@ -2145,7 +2173,11 @@ final class MixerSession: ObservableObject {
     }
 
     private func authorizeMicrophone(_ proceed: @escaping (Bool) -> Void) {
-        switch MicrophoneGate.decide(status: microphoneAccess.status(), appName: permissionAppName) {
+        switch MicrophoneGate.decide(
+            status: microphoneAccess.status(),
+            appName: permissionAppName,
+            suiteName: permissionSuiteName
+        ) {
         case .proceed:
             microphoneSettingsVisible = false
             proceed(true)
@@ -2161,7 +2193,10 @@ final class MixerSession: ObservableObject {
                         proceed(true)
                     } else {
                         self.microphoneSettingsVisible = true
-                        self.status = DeckStatusCopy.microphoneDenied(appName: self.permissionAppName)
+                        self.status = DeckStatusCopy.microphoneDenied(
+                            appName: self.permissionAppName,
+                            suiteName: self.permissionSuiteName
+                        )
                     }
                 }
             }
@@ -2169,7 +2204,7 @@ final class MixerSession: ObservableObject {
     }
 
     private func microphoneDeniedStatus() -> String {
-        DeckStatusCopy.microphoneDenied(appName: permissionAppName)
+        DeckStatusCopy.microphoneDenied(appName: permissionAppName, suiteName: permissionSuiteName)
     }
 }
 
@@ -2210,14 +2245,14 @@ enum MicrophoneGate: Equatable {
     case request
     case denied(String)
 
-    static func decide(status: AVAuthorizationStatus, appName: String) -> MicrophoneGate {
+    static func decide(status: AVAuthorizationStatus, appName: String, suiteName: String = "ClubPod") -> MicrophoneGate {
         switch status {
         case .authorized:
             return .proceed
         case .notDetermined:
             return .request
         case .denied, .restricted:
-            return .denied(DeckStatusCopy.microphoneDenied(appName: appName))
+            return .denied(DeckStatusCopy.microphoneDenied(appName: appName, suiteName: suiteName))
         @unknown default:
             return .request
         }

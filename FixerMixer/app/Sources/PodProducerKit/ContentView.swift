@@ -9,6 +9,8 @@ struct ContentView: View {
     var onImportURLs: (([URL]) -> Void)? = nil
     /// Lounge groups playback over the waveform and track buttons over DSP. Standalone leaves this off.
     var splitTopBar: Bool = false
+    /// Lounge passes PodParlor. Standalone keeps ClubPod.
+    var suiteName: String = CougarCalcBrand.suiteName
     @State private var isDropTargeted = false
     @State private var spaceMonitor: Any?
     @State private var deskFocusMonitor: Any?
@@ -38,12 +40,7 @@ struct ContentView: View {
     /// waveform 140, column spacing 10, strip 556, cluster padding 8.
     /// 80 + 140 + 10 + 556 + 8 = 794. The 600 pt DSP floor is inside this.
     private static let minimumContentHeight: CGFloat = 794
-    private static let oneTrackWaveformHeight: CGFloat = 140
-    /// All-tracks panel with its 220 pt stack cap. 147 pt taller than one track.
-    private static let allTracksWaveformHeight: CGFloat = 287
-    /// Voice strip at minimum fader travel, plus the cluster's 8 pt of vertical padding.
-    private static let minimumStripBayHeight: CGFloat = 564
-    private static let stripColumnSpacing: CGFloat = 10
+    private static let stripColumnSpacing: CGFloat = DeckWaveformColumn.spacing
 
     var body: some View {
         applyOverlays(deskWithEvents)
@@ -74,7 +71,7 @@ struct ContentView: View {
             minWidth: 960,
             idealWidth: 1100,
             maxWidth: .infinity,
-            minHeight: Self.minimumContentHeight,
+            minHeight: session.capAllTracksWaveform ? 240 : Self.minimumContentHeight,
             idealHeight: 820,
             maxHeight: .infinity,
             alignment: .top
@@ -137,7 +134,8 @@ struct ContentView: View {
             AboutSupportPanel(
                 appName: DeckWordmark.joined,
                 tagline: "Record a strip, punch a cough, mix — still not an editor",
-                accent: MixerTheme.cyan
+                accent: MixerTheme.cyan,
+                suiteName: suiteName
             )
         }
         .sheet(isPresented: $showExport) {
@@ -222,6 +220,14 @@ struct ContentView: View {
         installSpacebarMonitor()
         installDeskFocusMonitor()
         DeckTextFocus.resignKeyWindow()
+        // Layout checks only, and only while -UITestMode is on. A normal launch leaves the desk alone.
+        guard chrome == .lounge, CommandLine.arguments.contains("-UITestMode") else { return }
+        if CommandLine.arguments.contains("-UITestHideDSP") {
+            dspHidden = true
+        }
+        if CommandLine.arguments.contains("-UITestAllTracks") {
+            showAllWaveforms = true
+        }
     }
 
     private func installSpacebarMonitor() {
@@ -285,8 +291,87 @@ struct ContentView: View {
     }
 
     private var openDesk: some View {
-        sessionDesk
-            .frame(maxWidth: .infinity, minHeight: SelectedChannelPanel.minimumHeight, maxHeight: .infinity)
+        Group {
+            if session.capAllTracksWaveform {
+                loungeScrollingDesk
+            } else {
+                sessionDesk
+                    .frame(maxWidth: .infinity, minHeight: SelectedChannelPanel.minimumHeight, maxHeight: .infinity)
+            }
+        }
+    }
+
+    /// The waveform stays at two or three lanes. If the strips still do not fit, this room
+    /// scrolls so the fader, meters, and pan can be reached. The clear color takes the
+    /// space the window actually gave us. The scroll view is locked to that size, so a
+    /// tall strip scrolls instead of stretching the desk and getting clipped.
+    private var loungeScrollingDesk: some View {
+        GeometryReader { geo in
+            let floor = ChannelStripBayFloor.points(
+                showsRemoveButton: session.hideStripRemoveButton == false,
+                compact: session.compactLoungeStrips
+            )
+            let fit = DeckWaveformColumn.loungeFit(viewport: geo.size.height, bayFloor: floor)
+            let stripColumn = fit.wave + Self.stripColumnSpacing + fit.row
+            let column = max(stripColumn, dspPanelVisible ? DeckWaveformColumn.panelFloor : 0)
+            let scrolls = column > geo.size.height + 0.5
+            ScrollView(.vertical) {
+                fittedSessionDesk(fit, column: column)
+                    .frame(width: max(0, geo.size.width), alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(DeckLegacyScroller(shows: scrolls))
+            }
+            .scrollIndicators(scrolls ? .visible : .hidden, axes: .vertical)
+            .scrollDisabled(scrolls == false)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: max(0, geo.size.width), height: max(0, geo.size.height), alignment: .top)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier("decks.scrollDesk")
+    }
+
+    /// SwiftUI's overlay scroller fades out. The Lounge desk keeps a real scrollbar
+    /// when the strips are taller than the room, so the pan can be reached with the mouse.
+    private struct DeckLegacyScroller: NSViewRepresentable {
+        var shows: Bool
+
+        func makeNSView(context: Context) -> NSView { NSView() }
+
+        func updateNSView(_ nsView: NSView, context: Context) {
+            let shows = shows
+            DispatchQueue.main.async {
+                guard let scroll = nsView.enclosingScrollView else { return }
+                scroll.hasVerticalScroller = shows
+                scroll.autohidesScrollers = shows == false
+                if shows {
+                    scroll.scrollerStyle = .legacy
+                    scroll.verticalScroller?.scrollerStyle = .legacy
+                }
+            }
+        }
+    }
+
+    private func fittedSessionDesk(_ fit: DeckWaveformColumn.LoungeFit, column: CGFloat) -> some View {
+        let row = max(fit.row, column - Self.stripColumnSpacing - fit.wave)
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: Self.stripColumnSpacing) {
+                waveformSlot(height: fit.wave)
+                stripBay
+                    .frame(maxWidth: .infinity)
+                    .frame(height: row)
+            }
+            .frame(maxWidth: .infinity, alignment: .top)
+
+            if dspPanelVisible {
+                selectedChannelPane
+                    .frame(height: column, alignment: .top)
+            }
+
+            masterStrip
+                .frame(height: column, alignment: .top)
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+        .frame(height: column, alignment: .top)
     }
 
     private var loungeHeader: some View {
@@ -385,7 +470,7 @@ struct ContentView: View {
     private var sessionControls: some View {
         HStack(spacing: 6) {
             if session.hasSession {
-                if onAddSelectedDepot != nil {
+                if onAddSelectedDepot != nil, session.addSelectedLivesInValet == false {
                     deskButton(
                         "ADD SELECTED",
                         identifier: "fixer.addSelected",
@@ -537,7 +622,7 @@ struct ContentView: View {
                     .buttonStyle(MixerPrimaryButtonStyle())
                     .padding(.top, 6)
                     .help("Empty mixer, no tracks. New Track adds one empty speaker strip. Arm IN, then Record. Monitor through your interface.")
-                if let onAddSelectedDepot {
+                if let onAddSelectedDepot, session.addSelectedLivesInValet == false {
                     Button("ADD SELECTED") { onAddSelectedDepot() }
                         .buttonStyle(MixerPrimaryButtonStyle())
                         .accessibilityIdentifier("fixer.addSelected")
@@ -580,19 +665,29 @@ struct ContentView: View {
     /// rows under them stay on screen.
     private var stripColumn: some View {
         GeometryReader { geo in
-            let available = max(0, geo.size.height)
-            let waveIdeal = showAllWaveforms ? Self.allTracksWaveformHeight : Self.oneTrackWaveformHeight
-            let room = max(0, available - Self.stripColumnSpacing)
-            let bay = min(room, max(Self.minimumStripBayHeight, room - waveIdeal))
-            let wave = room - bay
+            let fit = DeckWaveformColumn.columnHeights(
+                available: max(0, geo.size.height),
+                showAllTracks: showAllWaveforms,
+                capAllTracks: session.capAllTracksWaveform
+            )
             VStack(alignment: .leading, spacing: Self.stripColumnSpacing) {
-                waveformPane
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: max(0, wave))
+                waveformSlot(height: fit.wave)
                 stripBay
                     .frame(maxWidth: .infinity)
-                    .frame(height: max(0, bay))
+                    .frame(height: fit.bay)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func waveformSlot(height: CGFloat) -> some View {
+        let pane = waveformPane
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: height)
+        if session.capAllTracksWaveform {
+            pane.clipped()
+        } else {
+            pane
         }
     }
 
@@ -606,7 +701,8 @@ struct ContentView: View {
                 duration: formatTime(session.frameCount),
                 onSeek: { session.seekNormalized($0) },
                 onFocusLane: { focusChannel($0) },
-                onShowOne: { showAllWaveforms = false }
+                onShowOne: { showAllWaveforms = false },
+                locksToParent: session.capAllTracksWaveform
             )
         } else {
             TimelineWaveformView(
@@ -759,6 +855,11 @@ struct ContentView: View {
         .zIndex(2)
     }
 
+    /// Top-bar Remove Track stays. The Lounge turns off the button on the strip itself.
+    private func stripRemoveIsVisible(_ id: Int) -> Bool {
+        session.hideStripRemoveButton == false && session.canRemoveStrip(id)
+    }
+
     @ViewBuilder
     private func stripView(for id: Int) -> some View {
         if let index = session.voices.firstIndex(where: { $0.id == id }) {
@@ -771,7 +872,7 @@ struct ContentView: View {
                 isSelected: session.selectedChannelID == id,
                 hardwareInputChannels: session.selectedInputChannelCount,
                 isRecording: session.isRecording,
-                canRemove: session.canRemoveStrip(id),
+                canRemove: stripRemoveIsVisible(id),
                 stripHasAudio: session.stripHasAudio(id),
                 allowsLoadedRemoval: session.allowRemovingTracksWithAudio,
                 onSelect: { focusChannel(id) },
@@ -785,7 +886,8 @@ struct ContentView: View {
                 onReorderDrop: { session.moveChannel(fromID: $0, toID: id) },
                 onReorderTargeted: { targeted in
                     reorderDropID = targeted ? id : (reorderDropID == id ? nil : reorderDropID)
-                }
+                },
+                compactVertical: session.compactLoungeStrips
             )
         } else if let index = session.stereos.firstIndex(where: { $0.id == id }) {
             ChannelStripView(
@@ -793,7 +895,7 @@ struct ContentView: View {
                 faderDb: $session.stereos[index].faderDb,
                 autoDriven: false,
                 isSelected: session.selectedChannelID == id,
-                canRemove: session.canRemoveStrip(id),
+                canRemove: stripRemoveIsVisible(id),
                 stripHasAudio: session.stripHasAudio(id),
                 allowsLoadedRemoval: session.allowRemovingTracksWithAudio,
                 onSelect: { focusChannel(id) },
@@ -805,6 +907,7 @@ struct ContentView: View {
                 onReorderTargeted: { targeted in
                     reorderDropID = targeted ? id : (reorderDropID == id ? nil : reorderDropID)
                 },
+                compactVertical: session.compactLoungeStrips,
                 alignedFaderSectionHeight: voiceFaderSectionHeight
             )
         }

@@ -8,7 +8,7 @@ struct DepotSidebar: View {
         GeometryReader { geo in
             // A long list scrolls. A short one stays as tall as its rows.
             // Room below the list for the selected-file actions, including Export Copy and Show in Finder.
-            let listCap = max(72, geo.size.height - 488)
+            let listCap = max(72, geo.size.height - 340)
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -48,18 +48,7 @@ struct DepotSidebar: View {
                         .foregroundStyle(LoungeTheme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Files live inside this project. Import copies once. Save Project does not copy them again.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(LoungeTheme.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if session.package == nil {
-                    Text("Create or open a project to keep audio in the package.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 4)
-                } else {
+                if session.package != nil {
                     VStack(alignment: .leading, spacing: 6) {
                         columnHeader
                         if session.assets.count > 8 {
@@ -71,8 +60,9 @@ struct DepotSidebar: View {
                     }
                     .fixedSize(horizontal: false, vertical: session.assets.count <= 8)
                     selectedSection
+                } else if session.activeWorkspace == .fixer {
+                    addSelectedButton
                 }
-                savingNotes
                 Spacer(minLength: 0)
             }
             .padding(16)
@@ -128,10 +118,6 @@ struct DepotSidebar: View {
                     Text("\(asset.kind.label)  ·  \(ByteCountLabel.string(asset.byteCount))")
                         .font(.system(size: 11))
                         .foregroundStyle(LoungeTheme.textDim)
-                    Text(asset.relativePath)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(LoungeTheme.cyan.opacity(0.85))
-                        .lineLimit(2)
                     healthLabel(session.health(of: asset))
                     VStack(alignment: .leading, spacing: 8) {
                         Button("Rename…") { session.promptRename(asset) }
@@ -147,6 +133,9 @@ struct DepotSidebar: View {
                         Button("Delete from Project") { session.deleteAsset(asset) }
                             .buttonStyle(LoungeButtonStyle())
                             .disabled(session.navigationLocked)
+                        if session.activeWorkspace == .fixer {
+                            addSelectedButton
+                        }
                     }
                     .padding(.top, 4)
                 }
@@ -157,29 +146,21 @@ struct DepotSidebar: View {
                 Text("Select a file in TheValet.")
                     .font(.system(size: 12))
                     .foregroundStyle(LoungeTheme.textDim)
+                if session.activeWorkspace == .fixer {
+                    addSelectedButton
+                        .padding(.top, 4)
+                }
             }
         }
     }
 
-    private var savingNotes: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("How saving works")
-                .font(.system(size: 12, weight: .semibold))
-            Text("Save Project updates the manifest and settings atomically. It does not rewrite TheValet audio or add another copy.")
-                .font(.system(size: 11))
-                .foregroundStyle(LoungeTheme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Save Result") {}
-                .buttonStyle(LoungeButtonStyle())
-                .disabled(true)
-            Text("In TheRoof, Export File to TheValet adds a new file under depot/results. The original is not changed.")
-                .font(.system(size: 11))
-                .foregroundStyle(LoungeTheme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Package v\(PackageLayout.formatVersion)")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(LoungeTheme.textDim)
-        }
+    /// Same action as the button that used to sit on TheDecks' toolbar.
+    private var addSelectedButton: some View {
+        Button("ADD SELECTED") { session.addSelectedDepotToFixer() }
+            .buttonStyle(LoungeButtonStyle())
+            .disabled(session.fixerRecording)
+            .accessibilityIdentifier("valet.addSelected")
+            .help("Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip.")
     }
 
     private func exportActionsDisabled(_ asset: DepotAsset) -> Bool {
@@ -196,7 +177,7 @@ struct DepotSidebar: View {
                 .font(.system(size: 11))
                 .foregroundStyle(LoungeTheme.danger)
         case .sizeMismatch:
-            Text("File size differs from the manifest. Save will not rewrite it.")
+            Text("File size differs from the project. Save will not rewrite it.")
                 .font(.system(size: 11))
                 .foregroundStyle(LoungeTheme.amber)
         }
