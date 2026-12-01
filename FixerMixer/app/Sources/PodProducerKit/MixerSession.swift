@@ -489,6 +489,9 @@ final class MixerSession: ObservableObject {
     /// Lounge hides the Remove button on each strip. Remove Track in the top bar stays.
     /// Standalone leaves this off, so each strip keeps its button.
     var hideStripRemoveButton = false
+    /// Lounge tightens strip spacing so a full window reaches the pan without scrolling.
+    /// Standalone leaves this off.
+    var compactLoungeStrips = false
     /// Fires after a strip leaves the session so the Lounge can save TheDecks.
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.

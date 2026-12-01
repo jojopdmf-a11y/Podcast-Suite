@@ -288,6 +288,7 @@ public final class ProducerLoungeModel: ObservableObject {
         session.capAllTracksWaveform = true
         session.addSelectedLivesInValet = true
         session.hideStripRemoveButton = true
+        session.compactLoungeStrips = true
         session.onRecordingFlagChanged = { [weak self] recording in
             self?.isRecording = recording
             self?.onRecordingChange?(recording)

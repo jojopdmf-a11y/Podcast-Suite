@@ -47,6 +47,8 @@ import Testing
     #expect(model.session.exportIntoValet)
     #expect(model.session.suppressExportReveal)
     #expect(model.session.hideStripRemoveButton)
+    #expect(model.session.compactLoungeStrips)
+    #expect(MixerSession().compactLoungeStrips == false)
 }
 
 @Test @MainActor func textFocusKeepsSpaceForNotesAndReleasesTheProjectName() {
@@ -231,17 +233,17 @@ import Testing
     #expect(abs(tall.contentHeight - 980) < 0.01)
     #expect(tall.row >= floor)
 
-    // Two lanes plus the strip are taller than this desk, so the strips scroll
-    // and the waveform stays tall enough for two lanes.
+    // Two lanes plus the strip are taller than this desk. The waveform shortens
+    // to its floor before the room scrolls. This desk is too short even for that.
     let laptop = DeckWaveformColumn.loungeFit(viewport: 640)
     #expect(laptop.needsScroll)
-    #expect(laptop.wave == two)
+    #expect(laptop.wave == DeckWaveformColumn.loungeWaveFloor)
     #expect(laptop.row >= floor)
     #expect(laptop.contentHeight > 640)
 
     let tight = DeckWaveformColumn.loungeFit(viewport: 400)
     #expect(tight.needsScroll)
-    #expect(tight.wave == two)
+    #expect(tight.wave == DeckWaveformColumn.loungeWaveFloor)
     #expect(tight.row >= floor)
 
     // One track and All Tracks call this same fit.
@@ -272,20 +274,21 @@ import Testing
     #expect(abs(fits.wave - DeckWaveformColumn.twoLaneBox) < 0.01)
 
     let short = DeckWaveformColumn.loungeFit(viewport: room - 40, bayFloor: quiet)
-    #expect(short.needsScroll)
+    #expect(short.needsScroll == false)
     #expect(short.row + 0.1 >= quiet)
-    #expect(short.wave == DeckWaveformColumn.twoLaneBox)
+    #expect(abs(short.wave - (DeckWaveformColumn.twoLaneBox - 40)) < 0.5)
     #expect(short.contentHeight + 0.1 >= short.wave + DeckWaveformColumn.spacing + short.row)
-    #expect(short.contentHeight > room - 40)
 
-    // A desk just taller than the old 564 floor still clips a strip that has the
-    // Remove button. The row has to grow, and the room has to scroll to that row.
+    // A desk just taller than the old 564 floor used to clip a strip that has the
+    // Remove button. The waveform gives up height so the row can hold that strip
+    // without scrolling.
     let desk = DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + DeckWaveformColumn.minimumBay + 20
     let clipped = DeckWaveformColumn.loungeFit(viewport: desk, bayFloor: withButton)
     #expect(desk < DeckWaveformColumn.oneTrack + DeckWaveformColumn.spacing + withButton)
-    #expect(clipped.needsScroll)
+    #expect(clipped.needsScroll == false)
     #expect(clipped.row + 0.1 >= withButton)
-    #expect(clipped.contentHeight > desk)
+    #expect(clipped.wave + 0.5 < DeckWaveformColumn.twoLaneBox)
+    #expect(abs(clipped.contentHeight - desk) < 0.5)
 }
 
 @Test @MainActor func voiceStripMinimumFitsInTheBayFloor() {
@@ -305,7 +308,44 @@ import Testing
     #expect(measured <= allowed + 2)
 }
 
+@Test @MainActor func compactLoungeStripIsShorterAndStillReachesThePan() {
+    let standard = ChannelStripBayFloor.lounge
+    let compact = ChannelStripBayFloor.loungeCompact
+    #expect(standard - compact >= 40)
+    #expect(compact > DeckWaveformColumn.minimumBay - 80)
+
+    let full = DeckWaveformColumn.loungeFit(viewport: 720, bayFloor: compact)
+    #expect(full.needsScroll == false)
+    #expect(full.wave == DeckWaveformColumn.twoLaneBox)
+    #expect(full.row + 0.1 >= compact)
+
+    let between = DeckWaveformColumn.loungeFit(viewport: compact + 10 + 120, bayFloor: compact)
+    #expect(between.needsScroll == false)
+    #expect(abs(between.wave - 120) < 0.5)
+    #expect(between.row + 0.1 >= compact)
+
+    let host = NSHostingView(
+        rootView: VoiceStripProbe(compact: true).frame(width: ChannelStripView.stripWidth)
+    )
+    host.frame = NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40)
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: ChannelStripView.stripWidth, height: 40),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let measured = host.fittingSize.height
+    let allowed = compact - ChannelStripBayFloor.clusterPadding
+    #expect(measured > 280)
+    #expect(measured <= allowed + 2)
+    #expect(ChannelStripBayFloor.compactFaderMin == VerticalFader.compactMinSectionHeight)
+    #expect(ChannelStripBayFloor.compactLinkGap < ChannelStripView.linkGap)
+}
+
 private struct VoiceStripProbe: View {
+    var compact = false
     @State private var channel = ChannelStripState.voice(slot: 1, speakerNumber: 1, name: "Host")
 
     var body: some View {
@@ -319,7 +359,8 @@ private struct VoiceStripProbe: View {
             isSelected: true,
             hardwareInputChannels: 2,
             onSelect: {},
-            onChange: {}
+            onChange: {},
+            compactVertical: compact
         )
         .fixedSize(horizontal: true, vertical: true)
     }

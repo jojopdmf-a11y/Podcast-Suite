@@ -119,17 +119,40 @@ enum ChannelStripBayFloor {
     /// Border and font leading, so the pan is not clipped by a point or two.
     static let clipGuard: CGFloat = 8
 
-    static func points(showsRemoveButton: Bool) -> CGFloat {
+    /// Lounge-only tighter rhythm. Standalone keeps the constants above.
+    /// Header gap 3→2, insert gap 5→3, section gap 8→5, link row 22→14,
+    /// fader throw 90→78, padding 8→6, mute row 28→26, pan block 30→28.
+    static let compactHeaderGap: CGFloat = 2
+    static let compactFxGap: CGFloat = 3
+    static let compactLinkGap: CGFloat = 14
+    /// 78 pt travel + 22 pt cap + readout, caption, and the two gaps (34). Same as `VerticalFader.compactMinSectionHeight`.
+    static let compactFaderMin: CGFloat = 134
+    static let compactSectionGap: CGFloat = 5
+    static let compactStripPadding: CGFloat = 12
+    static let compactMuteRow: CGFloat = 26
+    static let compactPanBlock: CGFloat = 28
+
+    static func points(showsRemoveButton: Bool, compact: Bool = false) -> CGFloat {
+        let headerGap = compact ? compactHeaderGap : Self.headerGap
+        let fxGap = compact ? compactFxGap : Self.fxGap
+        let link = compact ? compactLinkGap : linkGap
+        let fader = compact ? compactFaderMin : faderMin
+        let mute = compact ? compactMuteRow : muteRow
+        let pan = compact ? compactPanBlock : panBlock
+        let section = compact ? compactSectionGap : sectionGap
+        let pad = compact ? compactStripPadding : stripPadding
         let header = nameRow + headerGap + fileRow + headerGap + inputRow
         let fx = fxRows * fxRow + (fxRows - 1) * fxGap + reorderHint
-        var sections = [header, bypassRow, fx, linkGap, faderMin, muteRow, panBlock]
+        var sections = [header, bypassRow, fx, link, fader, mute, pan]
         if showsRemoveButton { sections.append(removeButton) }
-        let gaps = sectionGap * CGFloat(sections.count - 1)
-        return sections.reduce(0, +) + gaps + stripPadding + clusterPadding + clipGuard
+        let gaps = section * CGFloat(sections.count - 1)
+        return sections.reduce(0, +) + gaps + pad + clusterPadding + clipGuard
     }
 
     /// Lounge hides the per-strip Remove button.
     static var lounge: CGFloat { points(showsRemoveButton: false) }
+    /// Same strip with the Lounge spacing. Standalone does not use this.
+    static var loungeCompact: CGFloat { points(showsRemoveButton: false, compact: true) }
 }
 
 /// Waveform column heights. The Lounge cap keeps All Tracks from growing with the lane count.
@@ -154,9 +177,10 @@ enum DeckWaveformColumn {
     }
 
     /// Lounge desk. All Tracks and one track share this box. The strip row never goes below `bayFloor`.
-    /// The box aims for two lanes, or three when the strip still fits. It stays at least `loungeWaveFloor`.
-    /// It does not grow with the lane count. If two lanes plus the strip are taller than the room,
-    /// `needsScroll` is true and the room scrolls far enough to reach the pan.
+    /// The box aims for two lanes, or three when the strip still fits with a little room to spare.
+    /// It stays at least `loungeWaveFloor`. It does not grow with the lane count.
+    /// If two lanes plus the strip are taller than the room, the waveform gives up height
+    /// down to `loungeWaveFloor` before the room scrolls. A shorter room scrolls to the pan.
     struct LoungeFit: Equatable {
         var wave: CGFloat
         var row: CGFloat
@@ -188,29 +212,28 @@ enum DeckWaveformColumn {
         let floor = max(0, bayFloor)
         let two = twoLaneBox
         let three = threeLaneBox
-        func fits(_ wave: CGFloat) -> Bool {
-            wave + spacing + floor <= room + 0.5
+        func fits(_ wave: CGFloat, slack: CGFloat = 0) -> Bool {
+            wave + spacing + floor + slack <= room + 0.5
         }
-        let wave: CGFloat
-        if fits(three) {
-            wave = three
-        } else if fits(two) {
-            wave = two
-        } else {
-            // Two lanes stay on screen and the strips scroll. A very short room
-            // keeps the box inside the room, and never under the floor when the room allows it.
-            var capped = min(two, room)
-            if capped < loungeWaveFloor, room >= loungeWaveFloor {
-                capped = loungeWaveFloor
+        func placed(_ wave: CGFloat, scrolls: Bool) -> LoungeFit {
+            if scrolls {
+                let stack = wave + spacing + floor
+                return LoungeFit(wave: wave, row: floor, contentHeight: stack, needsScroll: true)
             }
-            wave = max(0, capped)
-        }
-        let stack = wave + spacing + floor
-        if stack <= room + 0.5 {
             let row = max(floor, room - spacing - wave)
             return LoungeFit(wave: wave, row: row, contentHeight: room, needsScroll: false)
         }
-        return LoungeFit(wave: wave, row: floor, contentHeight: stack, needsScroll: true)
+        // Three lanes only when the pan still has a little air under it.
+        if fits(three, slack: 12) { return placed(three, scrolls: false) }
+        if fits(two) { return placed(two, scrolls: false) }
+        // Shorten the waveform before the room scrolls. Never under the floor when the room allows it.
+        let budget = room - spacing - floor
+        if budget >= loungeWaveFloor - 0.5 {
+            let wave = min(two, max(loungeWaveFloor, budget))
+            return placed(wave, scrolls: false)
+        }
+        let wave = room >= loungeWaveFloor ? loungeWaveFloor : max(0, min(two, room))
+        return placed(wave, scrolls: true)
     }
 }
 

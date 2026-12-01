@@ -8,10 +8,12 @@ import Testing
     #expect(standalone.deEssEngagedOnNewStrips == false)
     #expect(standalone.capAllTracksWaveform == false)
     #expect(standalone.addSelectedLivesInValet == false)
+    #expect(standalone.compactLoungeStrips == false)
     let lounge = ProducerLoungeModel()
     #expect(lounge.session.deEssEngagedOnNewStrips)
     #expect(lounge.session.capAllTracksWaveform)
     #expect(lounge.session.addSelectedLivesInValet)
+    #expect(lounge.session.compactLoungeStrips)
 }
 
 @Test @MainActor func leaveWhileRecordingDoesNotStop() {

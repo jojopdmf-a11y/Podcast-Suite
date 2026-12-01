@@ -307,7 +307,10 @@ struct ContentView: View {
     /// tall strip scrolls instead of stretching the desk and getting clipped.
     private var loungeScrollingDesk: some View {
         GeometryReader { geo in
-            let floor = ChannelStripBayFloor.points(showsRemoveButton: session.hideStripRemoveButton == false)
+            let floor = ChannelStripBayFloor.points(
+                showsRemoveButton: session.hideStripRemoveButton == false,
+                compact: session.compactLoungeStrips
+            )
             let fit = DeckWaveformColumn.loungeFit(viewport: geo.size.height, bayFloor: floor)
             let stripColumn = fit.wave + Self.stripColumnSpacing + fit.row
             let column = max(stripColumn, dspPanelVisible ? DeckWaveformColumn.panelFloor : 0)
@@ -318,7 +321,8 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .background(DeckLegacyScroller(shows: scrolls))
             }
-            .scrollIndicators(scrolls ? .visible : .automatic, axes: .vertical)
+            .scrollIndicators(scrolls ? .visible : .hidden, axes: .vertical)
+            .scrollDisabled(scrolls == false)
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: max(0, geo.size.width), height: max(0, geo.size.height), alignment: .top)
         }
@@ -882,7 +886,8 @@ struct ContentView: View {
                 onReorderDrop: { session.moveChannel(fromID: $0, toID: id) },
                 onReorderTargeted: { targeted in
                     reorderDropID = targeted ? id : (reorderDropID == id ? nil : reorderDropID)
-                }
+                },
+                compactVertical: session.compactLoungeStrips
             )
         } else if let index = session.stereos.firstIndex(where: { $0.id == id }) {
             ChannelStripView(
@@ -902,6 +907,7 @@ struct ContentView: View {
                 onReorderTargeted: { targeted in
                     reorderDropID = targeted ? id : (reorderDropID == id ? nil : reorderDropID)
                 },
+                compactVertical: session.compactLoungeStrips,
                 alignedFaderSectionHeight: voiceFaderSectionHeight
             )
         }
