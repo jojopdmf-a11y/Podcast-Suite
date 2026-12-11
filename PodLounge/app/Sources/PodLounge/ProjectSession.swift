@@ -15,7 +15,8 @@ import PodStripperKit
 final class ProjectSession: ObservableObject {
     @Published var package: ProjectPackage?
     @Published var projectName = ""
-    @Published var notes: [WorkspaceID: String] = [:]
+    /// Shared project notepad. The same text in every room.
+    @Published var projectNotes = ""
     @Published var selectedAssetID: String?
     @Published var activeWorkspace: WorkspaceID?
     @Published var missingAssetIDs: Set<String> = []
@@ -58,7 +59,9 @@ final class ProjectSession: ObservableObject {
     private var recentDefaults: UserDefaults?
     private var promptingClose = false
     private var savedName = ""
-    private var savedNotes: [WorkspaceID: String] = [:]
+    private var savedProjectNotes = ""
+    /// Manifest field last loaded or saved. Nil means the file omitted `projectNotes`.
+    private var savedProjectNotesField: String?
     private var savedSelection: String?
     private var savedLimiterSettings = LimiterWorkspaceSettings.defaults
     private var savedTrimmer = TrimmerDocument.empty
@@ -95,7 +98,7 @@ final class ProjectSession: ObservableObject {
 
     var isDirty: Bool {
         projectName != savedName
-            || notes != savedNotes
+            || projectNotes != savedProjectNotes
             || selectedAssetID != savedSelection
             || limiterSettings != savedLimiterSettings
             || trimmerDocument != savedTrimmer
@@ -713,9 +716,10 @@ final class ProjectSession: ObservableObject {
         package.manifest.projectName = trimmed.isEmpty ? "Untitled Project" : trimmed
         projectName = package.manifest.projectName
         package.manifest.selectedAssetID = selectedAssetID
-        for id in WorkspaceID.allCases {
-            package.manifest.workspaceSettings[id.rawValue] = WorkspaceSettings(notes: notes[id] ?? "")
-        }
+        // Write the field even when the text is empty, so a cleared notepad is
+        // distinct from a file that has never stored shared notes. Legacy
+        // per-room notes stay as they are.
+        package.manifest.projectNotes = projectNotes
     }
 
     private func adopt(_ package: ProjectPackage, keepWorkspace: Bool = false) {
@@ -726,11 +730,10 @@ final class ProjectSession: ObservableObject {
         }
         self.package = package
         projectName = package.manifest.projectName
-        var nextNotes: [WorkspaceID: String] = [:]
-        for id in WorkspaceID.allCases {
-            nextNotes[id] = package.manifest.workspaceSettings[id.rawValue]?.notes ?? ""
-        }
-        notes = nextNotes
+        // Opening does not write and does not mark the project unsaved.
+        // A missing projectNotes field is filled in here from legacy room notes.
+        // The next Save writes that text, including when it is empty.
+        projectNotes = package.manifest.sharedNotes
         selectedAssetID = package.manifest.selectedAssetID
         limiterSettings = package.readLimiterSettings()
         trimmerDocument = package.readTrimmerDocument()
@@ -756,7 +759,8 @@ final class ProjectSession: ObservableObject {
 
     private func markClean() {
         savedName = projectName
-        savedNotes = notes
+        savedProjectNotes = projectNotes
+        savedProjectNotesField = package?.manifest.projectNotes
         savedSelection = selectedAssetID
         savedLimiterSettings = limiterSettings
         savedTrimmer = trimmerDocument
@@ -993,16 +997,14 @@ final class ProjectSession: ObservableObject {
 
     private func discardUnsavedEdits() {
         projectName = savedName
-        notes = savedNotes
+        projectNotes = savedProjectNotes
         selectedAssetID = savedSelection
         limiterSettings = savedLimiterSettings
         trimmerDocument = savedTrimmer
         guard let package else { return }
         package.manifest.projectName = savedName
         package.manifest.selectedAssetID = savedSelection
-        for id in WorkspaceID.allCases {
-            package.manifest.workspaceSettings[id.rawValue] = WorkspaceSettings(notes: savedNotes[id] ?? "")
-        }
+        package.manifest.projectNotes = savedProjectNotesField
         for index in package.manifest.assets.indices {
             let id = package.manifest.assets[index].id
             guard let saved = savedAssetNames[id] else { continue }

@@ -89,6 +89,8 @@ public struct DepotAsset: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct WorkspaceSettings: Codable, Equatable, Sendable {
+    /// Older per-room notepad. Left on disk so nothing already written is lost.
+    /// The rooms edit `ProjectManifest.projectNotes` now.
     public var notes: String
 
     public init(notes: String = "") {
@@ -104,6 +106,48 @@ public struct ProjectManifest: Codable, Equatable, Sendable {
     public var selectedAssetID: String?
     public var assets: [DepotAsset]
     public var workspaceSettings: [String: WorkspaceSettings]
+    /// Shared notepad for the whole project.
+    ///
+    /// `nil` means this file has never had the field written (an older project,
+    /// or one that has not been saved since shared notes existed). `""` means it
+    /// was saved blank, including after the notes were cleared. A saved value is
+    /// never rebuilt from the legacy per-room notes.
+    public var projectNotes: String? = nil
+
+    /// Text shown in every room. See `ProjectNotes.resolve`.
+    public var sharedNotes: String {
+        ProjectNotes.resolve(stored: projectNotes, legacy: workspaceSettings)
+    }
+}
+
+/// One notepad per project. Room order is TheStrip, TheDecks, TheCut, TheRoof.
+public enum ProjectNotes: Sendable {
+    /// `stored == nil` combines non-empty legacy room notes.
+    /// Any saved string, including `""`, is kept as written.
+    public static func resolve(stored: String?, legacy: [String: WorkspaceSettings]) -> String {
+        if let stored {
+            return stored
+        }
+        return combinedLegacy(legacy)
+    }
+
+    /// One non-empty room: that text.
+    /// Several rooms with the same text: that text once.
+    /// Several rooms with different text: each room's text under its room name.
+    public static func combinedLegacy(_ settings: [String: WorkspaceSettings]) -> String {
+        let filled: [(label: String, text: String)] = WorkspaceID.allCases.compactMap { id in
+            let text = settings[id.rawValue]?.notes ?? ""
+            guard text.isEmpty == false else { return nil }
+            return (id.title, text)
+        }
+        if filled.isEmpty {
+            return ""
+        }
+        if filled.count == 1 || filled.allSatisfy({ $0.text == filled[0].text }) {
+            return filled[0].text
+        }
+        return filled.map { "\($0.label)\n\($0.text)" }.joined(separator: "\n\n")
+    }
 }
 
 public enum AssetHealth: Equatable, Sendable {
