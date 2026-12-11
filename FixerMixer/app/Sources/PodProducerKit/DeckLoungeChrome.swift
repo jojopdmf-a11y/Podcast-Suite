@@ -25,6 +25,11 @@ struct DeckDSPChrome: Equatable {
     }
 }
 
+/// Lounge mixdown label. Header buttons are uppercase text; the style does not change case.
+enum DeckLoungeExportLabel {
+    static let header = "EXPORT TO THEVALET"
+}
+
 /// Whether Export may open. Standalone does not block on Record; the Lounge does.
 enum DeckExportAccess {
     static func canPresent(
@@ -284,7 +289,11 @@ struct DeckLoungeHeader: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: DeckColumnMetrics.gap) {
-            wordmark
+            Text(CougarCalcBrand.versionLabel)
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .foregroundStyle(MixerTheme.lime)
+                .lineLimit(1)
+                .fixedSize()
             transport
                 .fixedSize(horizontal: true, vertical: true)
                 .layoutPriority(2)
@@ -424,7 +433,7 @@ struct DeckLoungeHeader: View {
                 )
             }
             ghost(
-                "EXPORT",
+                DeckLoungeExportLabel.header,
                 identifier: "decks.export",
                 compact: compact,
                 enabled: canExport,
@@ -441,27 +450,6 @@ struct DeckLoungeHeader: View {
                 )
             }
         }
-    }
-
-    private var wordmark: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 0) {
-                Text(DeckWordmark.quiet)
-                    .font(.system(size: 18, weight: .medium, design: .rounded))
-                    .foregroundStyle(MixerTheme.cyan.opacity(0.55))
-                Text(DeckWordmark.name)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(MixerTheme.cyan)
-            }
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(DeckWordmark.joined)
-            Text(CougarCalcBrand.versionLabel)
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundStyle(MixerTheme.lime)
-        }
-        .fixedSize()
     }
 
     private var canExport: Bool {

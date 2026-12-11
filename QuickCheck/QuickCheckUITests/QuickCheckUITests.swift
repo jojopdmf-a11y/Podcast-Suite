@@ -260,7 +260,7 @@ final class QuickCheckUITests: XCTestCase {
         let exportBox = element("leveler.export", in: app)
         let ordered = nameBox.exists && exportBox.exists && exportBox.frame.minY + 2 >= nameBox.frame.maxY
         record(
-            "Export File to Depot sits under Result Name",
+            "Export to TheValet sits under Result Name",
             ordered,
             ordered
                 ? "The export button is below the result name."
@@ -355,7 +355,7 @@ final class QuickCheckUITests: XCTestCase {
         let display = stem.lowercased().hasSuffix(".\(kind)") ? stem : "\(stem).\(kind)"
         let before = Set(files(in: config.project.appendingPathComponent("depot/results")).map(\.path))
         guard waitEnabled("leveler.export", in: app, timeout: 20), click("leveler.export", in: app) else {
-            record(title, false, "Export File to Depot was not available. \(statusText(statusRaw(app)))")
+            record(title, false, "Export to TheValet was not available. \(statusText(statusRaw(app)))")
             shoot("lounge-no-\(kind)", app)
             return false
         }

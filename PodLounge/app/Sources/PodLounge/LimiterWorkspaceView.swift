@@ -10,6 +10,7 @@ struct LimiterWorkspaceView: View {
     @State private var acceptControlEdits = false
     @State private var chapterSidecar: [PodcastChapter] = []
     @State private var chapterDuration: Double = 0
+    @State private var showNotes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,10 +21,14 @@ struct LimiterWorkspaceView: View {
                     .accessibilityIdentifier("lounge.back")
                 RoomTitleText(workspace: .limiter, size: 18)
                 Spacer(minLength: 8)
+                LevelerLoungeAboutButton(session: leveler)
+                Button("Project Notes") { showNotes = true }
+                    .buttonStyle(LoungeButtonStyle())
+                    .accessibilityIdentifier("roof.notes")
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-            .padding(.bottom, 4)
+            .padding(.bottom, 2)
 
             LevelerRootView(
                 session: leveler,
@@ -71,6 +76,9 @@ struct LimiterWorkspaceView: View {
             leveler.teardown()
             leveler.applyControls(controlSnapshot)
             loadSelected()
+        }
+        .sheet(isPresented: $showNotes) {
+            LimiterNotesSheet()
         }
     }
 
@@ -325,5 +333,48 @@ struct LimiterWorkspaceView: View {
         case .int24: "24"
         case .float32: "32f"
         }
+    }
+}
+
+private struct LimiterNotesSheet: View {
+    @EnvironmentObject private var session: ProjectSession
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Project notes")
+                .font(.system(size: 18, weight: .semibold))
+            Text("Notes stay with this project. They are not a mix and they are not a leveled file.")
+                .font(.system(size: 12))
+                .foregroundStyle(LoungeTheme.textDim)
+            TextEditor(text: noteBinding)
+                .font(.system(size: 13))
+                .foregroundStyle(LoungeTheme.text)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(minWidth: 420, minHeight: 220)
+                .background(RoundedRectangle(cornerRadius: 8).fill(LoungeTheme.field))
+                .disabled(session.package == nil)
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(LoungeButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 360)
+        .preferredColorScheme(.dark)
+    }
+
+    private var noteBinding: Binding<String> {
+        Binding(
+            get: { session.notes[.limiter] ?? "" },
+            set: { newValue in
+                var copy = session.notes
+                copy[.limiter] = newValue
+                session.notes = copy
+            }
+        )
     }
 }

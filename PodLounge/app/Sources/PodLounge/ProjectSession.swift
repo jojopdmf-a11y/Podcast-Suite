@@ -568,14 +568,14 @@ final class ProjectSession: ObservableObject {
     /// Copies the stored depot file out. The project and its audio are not changed.
     func exportCopy(of asset: DepotAsset) {
         if UITestMode.enabled {
-            alertMessage = "UI test does not use Export Copy."
+            alertMessage = "UI test does not use Save a Copy."
             return
         }
         guard !navigationLocked else { return }
         guard health(of: asset) != .missing, let package else { return }
         let panel = NSSavePanel()
-        panel.title = "Export Copy"
-        panel.prompt = "Export"
+        panel.title = "Save a Copy"
+        panel.prompt = "Save a Copy"
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         panel.nameFieldStringValue = ProjectPackage.exportCopySuggestedName(

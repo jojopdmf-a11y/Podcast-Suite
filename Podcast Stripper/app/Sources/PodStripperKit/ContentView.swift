@@ -40,7 +40,9 @@ public struct StripperRootView: View {
             .ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: lounge ? 8 : 18) {
-                header
+                if lounge == false {
+                    header
+                }
                 dropZone
                 controlsPanel
                 if lounge, model.namingVisible {
@@ -109,6 +111,14 @@ public struct StripperRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .showStripperAbout)) { _ in
             showAbout = true
         }
+        .onChange(of: model.macNeedsRequest) { _, value in
+            guard lounge, value > 0 else { return }
+            showMacNeeds = true
+        }
+        .onChange(of: model.settingsRequest) { _, value in
+            guard lounge, value > 0 else { return }
+            showSettings = true
+        }
         .sheet(isPresented: $showMacNeeds) {
             MacNeedsView(inputFile: inputFile)
         }
@@ -128,31 +138,10 @@ public struct StripperRootView: View {
                     .foregroundStyle(StripperTheme.lime)
             }
             Spacer()
-            HStack(spacing: 8) {
-                Button {
-                    showMacNeeds = true
-                } label: {
-                    Label("YOUR MAC", systemImage: "laptopcomputer")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .tracking(0.8)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(StripperGhostButtonStyle())
-                .help("This Mac’s chip, RAM, and a scaled wait estimate")
-                .accessibilityIdentifier("stripper.mac")
-                Button {
-                    showSettings = true
-                } label: {
-                    Label("SETTINGS", systemImage: "gearshape.fill")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .tracking(0.8)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(StripperGhostButtonStyle())
-                .accessibilityIdentifier("stripper.settings")
-            }
+            StripperHeaderTools(
+                onMac: { showMacNeeds = true },
+                onSettings: { showSettings = true }
+            )
         }
     }
 
@@ -468,15 +457,7 @@ public struct StripperRootView: View {
                     .foregroundStyle(StripperTheme.lime)
             }
             Spacer()
-            Button("SHOW IN FINDER") {
-                if lounge, let reveal = model.onShowInFinder {
-                    reveal()
-                } else {
-                    NSWorkspace.shared.activateFileViewerSelecting([result.outputDir])
-                }
-            }
-            .buttonStyle(StripperPrimaryButtonStyle(compact: true))
-            .accessibilityIdentifier("stripper.showInFinder")
+            finderButton(for: result)
         }
         .padding(14)
         .stripperPanel(glow: true)
@@ -517,11 +498,34 @@ public struct StripperRootView: View {
         )
     }
 
+    @ViewBuilder
+    private func finderButton(for result: EngineResult) -> some View {
+        if lounge {
+            Button("SHOW IN FINDER") {
+                if let reveal = model.onShowInFinder {
+                    reveal()
+                } else {
+                    NSWorkspace.shared.activateFileViewerSelecting([result.outputDir])
+                }
+            }
+            .buttonStyle(StripperGhostButtonStyle())
+            .accessibilityIdentifier("stripper.showInFinder")
+        } else {
+            Button("SHOW IN FINDER") {
+                NSWorkspace.shared.activateFileViewerSelecting([result.outputDir])
+            }
+            .buttonStyle(StripperPrimaryButtonStyle(compact: true))
+            .accessibilityIdentifier("stripper.showInFinder")
+        }
+    }
+
     private var footerBrand: some View {
         HStack {
-            QuietTheTitle(name: "Strip", size: 10, color: StripperTheme.cyanDim)
-            Text("·")
-                .foregroundStyle(StripperTheme.textSecondary)
+            if lounge == false {
+                QuietTheTitle(name: "Strip", size: 10, color: StripperTheme.cyanDim)
+                Text("·")
+                    .foregroundStyle(StripperTheme.textSecondary)
+            }
             Text("LOCAL PROCESSING · NOTHING UPLOADED")
                 .font(.system(size: 10, weight: .medium, design: .rounded))
                 .tracking(0.8)

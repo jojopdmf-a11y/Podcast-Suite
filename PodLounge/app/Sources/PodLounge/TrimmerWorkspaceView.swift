@@ -31,6 +31,7 @@ struct TrimmerWorkspaceView: View {
     @State private var didFitContent = false
     @State private var scrollBridge = CutScrollBridge()
     @State private var showExportSheet = false
+    @State private var showNotes = false
     @State private var exportSheetConfirming = false
     @State private var exportDraft = TrimmerExportDraft(scope: .fullMix, field: "", customized: false)
 
@@ -51,6 +52,9 @@ struct TrimmerWorkspaceView: View {
         .background(LoungeTheme.background)
         .sheet(isPresented: $showExportSheet) {
             exportSheet
+        }
+        .sheet(isPresented: $showNotes) {
+            TrimmerNotesSheet()
         }
         .onAppear {
             bindUndo()
@@ -108,17 +112,12 @@ struct TrimmerWorkspaceView: View {
     }
 
     private var titleRow: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button("← Back to Lounge") { session.leaveWorkspace() }
+        HStack(alignment: .center, spacing: 10) {
+            Button("← Lounge") { session.leaveWorkspace() }
                 .buttonStyle(LoungeButtonStyle())
                 .disabled(session.navigationLocked)
                 .accessibilityIdentifier("lounge.back")
-            VStack(alignment: .leading, spacing: 1) {
-                RoomTitleText(workspace: .trimmer, size: 22)
-                Text(WorkspaceID.trimmer.subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(LoungeTheme.textDim)
-            }
+            RoomTitleText(workspace: .trimmer, size: 18)
             Spacer(minLength: 8)
             if let exportProgress {
                 HStack(spacing: 6) {
@@ -143,10 +142,13 @@ struct TrimmerWorkspaceView: View {
                     .lineLimit(2)
                     .frame(maxWidth: 280, alignment: .trailing)
             }
+            Button("Project Notes") { showNotes = true }
+                .buttonStyle(LoungeButtonStyle())
+                .accessibilityIdentifier("thecut.notes")
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.bottom, 2)
     }
 
     private var toolRow: some View {
@@ -231,7 +233,7 @@ struct TrimmerWorkspaceView: View {
 
     private var exportControl: some View {
         let blocked = session.package == nil || shown.clips.isEmpty || session.trimmerExporting
-        return Button("Export") {
+        return Button("Export to TheValet") {
             exportDraft = TrimmerExportNaming.opened(
                 episode: session.projectName,
                 choices: session.trimmerExportChoices,
@@ -346,7 +348,7 @@ struct TrimmerWorkspaceView: View {
                     .buttonStyle(LoungeButtonStyle())
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("thecut.export.cancel")
-                Button("Export") { confirmExportSheet() }
+                Button("Export to TheValet") { confirmExportSheet() }
                     .buttonStyle(LoungeButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
                     .disabled(exportChoiceDisabled(exportDraft.scope))
@@ -1881,5 +1883,48 @@ private final class CutFaderNSView: NSView {
 
     private var level: Double {
         TrimmerFaderDrag.decibels(from: origin, upwardPoints: drag.y, travel: Double(max(bounds.height, 1)))
+    }
+}
+
+private struct TrimmerNotesSheet: View {
+    @EnvironmentObject private var session: ProjectSession
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Project notes")
+                .font(.system(size: 18, weight: .semibold))
+            Text("Notes stay with this project. They are not a mix and they are not an edit.")
+                .font(.system(size: 12))
+                .foregroundStyle(LoungeTheme.textDim)
+            TextEditor(text: noteBinding)
+                .font(.system(size: 13))
+                .foregroundStyle(LoungeTheme.text)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .frame(minWidth: 420, minHeight: 220)
+                .background(RoundedRectangle(cornerRadius: 8).fill(LoungeTheme.field))
+                .disabled(session.package == nil)
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }
+                    .buttonStyle(LoungeButtonStyle(prominent: true))
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520, height: 360)
+        .preferredColorScheme(.dark)
+    }
+
+    private var noteBinding: Binding<String> {
+        Binding(
+            get: { session.notes[.trimmer] ?? "" },
+            set: { newValue in
+                var copy = session.notes
+                copy[.trimmer] = newValue
+                session.notes = copy
+            }
+        )
     }
 }

@@ -18,6 +18,7 @@ struct StripperWorkspaceView: View {
                     .accessibilityIdentifier("lounge.back")
                 RoomTitleText(workspace: .stripper, size: 18)
                 Spacer(minLength: 8)
+                StripperLoungeBarExtras(model: model)
                 Button("Project Notes") { showNotes = true }
                     .buttonStyle(LoungeButtonStyle())
                     .accessibilityIdentifier("stripper.notes")

@@ -63,6 +63,9 @@ public final class StripperLoungeModel: ObservableObject {
     public var onAddToDepot: (() -> Void)?
     public var onDiscardNaming: (() -> Void)?
     public var onRunningChange: ((Bool) -> Void)?
+    /// Lounge room bar opens the same Mac and Settings sheets as the standalone header.
+    @Published public var macNeedsRequest = 0
+    @Published public var settingsRequest = 0
 
     public init(chrome: StripperChrome, suiteName: String = "ClubPod") {
         self.chrome = chrome
@@ -82,5 +85,13 @@ public final class StripperLoungeModel: ObservableObject {
             return "TheValet"
         }
         return ""
+    }
+
+    public func requestMacNeeds() {
+        macNeedsRequest += 1
+    }
+
+    public func requestSettings() {
+        settingsRequest += 1
     }
 }

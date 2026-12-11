@@ -26,7 +26,7 @@ An older project that still has `manifest.json` opens as before. Opening it does
 
 **Save As** copies the folder once, then writes `<NewName>.json` on the copy and removes the old info file from the copy only. The original folder is left as it was. Moving the folder does not break the relative paths.
 
-**Export File to TheValet** in the Limiter workspace writes a new file into `depot/results` (`producedBy` is `limiter`). The TheValet selection stays on the file you were leveling. The TheValet file you leveled is not modified. Export does not write a second project file. A recovered take moved into TheValet is recorded in `<Name>.json`.
+**Export to TheValet** in the Limiter workspace writes a new file into `depot/results` (`producedBy` is `limiter`). The TheValet selection stays on the file you were leveling. The TheValet file you leveled is not modified. Export does not write a second project file. A recovered take moved into TheValet is recorded in `<Name>.json`.
 
 Opening a newer `formatVersion`, a broken project file, or a path that escapes the folder fails and leaves the folder untouched. A missing TheValet file stays listed as missing. Save does not recreate it.
 
