@@ -10,6 +10,7 @@ struct LimiterWorkspaceView: View {
     @State private var acceptControlEdits = false
     @State private var chapterSidecar: [PodcastChapter] = []
     @State private var chapterDuration: Double = 0
+    @State private var showNotes = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,10 +21,14 @@ struct LimiterWorkspaceView: View {
                     .accessibilityIdentifier("lounge.back")
                 RoomTitleText(workspace: .limiter, size: 18)
                 Spacer(minLength: 8)
+                LevelerLoungeAboutButton(session: leveler)
+                Button("Project Notes") { showNotes = true }
+                    .buttonStyle(LoungeButtonStyle())
+                    .accessibilityIdentifier("roof.notes")
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
-            .padding(.bottom, 4)
+            .padding(.bottom, 2)
 
             LevelerRootView(
                 session: leveler,
@@ -71,6 +76,9 @@ struct LimiterWorkspaceView: View {
             leveler.teardown()
             leveler.applyControls(controlSnapshot)
             loadSelected()
+        }
+        .sheet(isPresented: $showNotes) {
+            ProjectNotesSheet()
         }
     }
 

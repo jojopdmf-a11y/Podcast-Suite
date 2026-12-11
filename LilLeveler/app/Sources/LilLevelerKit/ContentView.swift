@@ -129,7 +129,6 @@ public struct LevelerRootView: View {
     private var loungeLayout: some View {
         ZStack {
             VStack(alignment: .leading, spacing: 6) {
-                header
                 GeometryReader { geo in
                     loungeColumns(in: geo.size)
                 }
@@ -146,6 +145,10 @@ public struct LevelerRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background { levelerBackdrop }
         .preferredColorScheme(.dark)
+        .onChange(of: session.loungeAboutRequest) { _, value in
+            guard value > 0 else { return }
+            showAbout = true
+        }
     }
 
     private var columnLock: LevelerPaneMath.ColumnLock {
@@ -281,7 +284,7 @@ public struct LevelerRootView: View {
                 settings: $output,
                 resultName: resultName,
                 followsSource: resultNameFollowsSource,
-                primaryTitle: session.isBusy ? "WORKING…" : "Export File to TheValet",
+                primaryTitle: session.isBusy ? "WORKING…" : "Export to TheValet",
                 primaryHelp: "Render the leveled file into the project. The original is not changed, and TheValet selection stays on this file.",
                 primaryDisabled: !session.canExportLeveled || onSaveToDepot == nil,
                 primaryAction: saveToDepot,

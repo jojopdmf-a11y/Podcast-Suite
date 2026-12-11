@@ -206,6 +206,13 @@ public final class LevelerSession: ObservableObject {
         status = "Removed personal preset"
     }
 
+    /// Bumps when the Lounge room bar opens About. Standalone never calls this.
+    @Published public var loungeAboutRequest = 0
+
+    public func requestLoungeAbout() {
+        loungeAboutRequest += 1
+    }
+
     public func load(url: URL, displayName: String? = nil) {
         stopPlayback()
         loadGeneration += 1

@@ -45,7 +45,7 @@ struct WorkspaceScaffoldView: View {
                 }
                 Text("Project notes")
                     .font(.system(size: 13, weight: .semibold))
-                TextEditor(text: noteBinding)
+                TextEditor(text: $session.projectNotes)
                     .font(.system(size: 13))
                     .foregroundStyle(LoungeTheme.text)
                     .scrollContentBackground(.hidden)
@@ -62,23 +62,12 @@ struct WorkspaceScaffoldView: View {
                     .disabled(session.package == nil)
                 Text(session.package == nil
                     ? "Create or open a project to keep notes. Nothing on this screen records or processes audio."
-                    : "Notes are saved with Save Project. They are project metadata, not a mix, a recording, or a processed result.")
+                    : "Notes stay with this project and show in every room.")
                     .font(.system(size: 12))
                     .foregroundStyle(LoungeTheme.textDim)
             }
             .padding(22)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private var noteBinding: Binding<String> {
-        Binding(
-            get: { session.notes[workspace] ?? "" },
-            set: { newValue in
-                var copy = session.notes
-                copy[workspace] = newValue
-                session.notes = copy
-            }
-        )
     }
 }

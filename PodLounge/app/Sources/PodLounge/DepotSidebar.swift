@@ -7,7 +7,7 @@ struct DepotSidebar: View {
     var body: some View {
         GeometryReader { geo in
             // A long list scrolls. A short one stays as tall as its rows.
-            // Room below the list for the selected-file actions, including Export Copy and Show in Finder.
+            // Room below the list for the selected-file actions, including Save a Copy and Show in Finder.
             let listCap = max(72, geo.size.height - 340)
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -124,7 +124,7 @@ struct DepotSidebar: View {
                             .buttonStyle(LoungeButtonStyle())
                             .disabled(session.navigationLocked)
                             .accessibilityIdentifier("depot.rename")
-                        Button("Export Copy…") { session.exportCopy(of: asset) }
+                        Button("Save a Copy…") { session.exportCopy(of: asset) }
                             .buttonStyle(LoungeButtonStyle())
                             .disabled(exportActionsDisabled(asset))
                         Button("Show in Finder") { session.showInFinder(asset) }
@@ -279,7 +279,7 @@ private struct DepotRow: View {
         .contextMenu {
             Button("Rename…") { session.promptRename(asset) }
                 .disabled(session.navigationLocked)
-            Button("Export Copy…") { session.exportCopy(of: asset) }
+            Button("Save a Copy…") { session.exportCopy(of: asset) }
                 .disabled(session.navigationLocked || session.health(of: asset) == .missing)
             Button("Show in Finder") { session.showInFinder(asset) }
                 .disabled(session.navigationLocked || session.health(of: asset) == .missing)

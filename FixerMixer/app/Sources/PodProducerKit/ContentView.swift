@@ -146,6 +146,7 @@ struct ContentView: View {
                 sampleRate: $exportSampleRate,
                 format: $exportFormat,
                 showsFolderChooser: !session.exportIntoValet,
+                confirmTitle: chrome == .lounge ? DeckLoungeExportLabel.header : "EXPORT",
                 onCancel: { showExport = false },
                 onExport: {
                     showExport = false
@@ -253,9 +254,15 @@ struct ContentView: View {
     }
 
     /// Clicks on the desk leave a name field so the next Space can play. A text field keeps the click.
+    /// In the Lounge this desk is only TheDecks, and Project Notes is a sheet on top of it.
+    /// Resigning on a sheet click clears the notes caret. Standalone sheets keep the old path.
     private func installDeskFocusMonitor() {
         guard deskFocusMonitor == nil else { return }
+        let sheetsKeepFocus = chrome == .lounge
         deskFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if sheetsKeepFocus, (event.window?.isSheet == true || event.window?.sheetParent != nil) {
+                return event
+            }
             guard let content = event.window?.contentView else { return event }
             let point = content.convert(event.locationInWindow, from: nil)
             let hit = content.hitTest(point)
@@ -420,24 +427,32 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 0) {
-                    Text(DeckWordmark.quiet)
-                        .font(.system(size: 18, weight: .medium, design: .rounded))
-                        .foregroundStyle(MixerTheme.cyan.opacity(0.55))
-                    Text(DeckWordmark.name)
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(MixerTheme.cyan)
+            if chrome == .application {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 0) {
+                        Text(DeckWordmark.quiet)
+                            .font(.system(size: 18, weight: .medium, design: .rounded))
+                            .foregroundStyle(MixerTheme.cyan.opacity(0.55))
+                        Text(DeckWordmark.name)
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .foregroundStyle(MixerTheme.cyan)
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(DeckWordmark.joined)
+                    Text(CougarCalcBrand.versionLabel)
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(MixerTheme.lime)
                 }
-                .lineLimit(1)
                 .fixedSize()
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(DeckWordmark.joined)
+            } else {
                 Text(CougarCalcBrand.versionLabel)
                     .font(.system(size: 9, weight: .bold, design: .rounded))
                     .foregroundStyle(MixerTheme.lime)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .fixedSize()
             if chrome == .application {
                 ProducerStatusCluster(
                     status: session.status,

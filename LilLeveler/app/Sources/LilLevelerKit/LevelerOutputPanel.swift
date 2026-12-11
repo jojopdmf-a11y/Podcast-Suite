@@ -13,7 +13,7 @@ struct LevelerOutputPanel: View {
     var primaryAction: () -> Void
     /// Stretch the card and pin the save button to the bottom of the column.
     var fillsColumn: Bool = false
-    /// Draws the save button under the result name (Lounge: Export File to Depot).
+    /// Draws the save button under the result name (Lounge: Export to TheValet).
     var includesPrimaryButton: Bool = true
 
     private var sourceRate: Double {

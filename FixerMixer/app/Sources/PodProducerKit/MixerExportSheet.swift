@@ -84,6 +84,8 @@ struct MixerExportSheet: View {
     @Binding var format: MixerBounceFormat
     /// Standalone shows the folder path and Choose Folder. The Lounge writes into TheValet.
     var showsFolderChooser: Bool = true
+    /// Confirm button. Standalone stays EXPORT. The Lounge passes its valet label.
+    var confirmTitle: String = "EXPORT"
     var onCancel: () -> Void
     var onExport: () -> Void
 
@@ -221,7 +223,7 @@ struct MixerExportSheet: View {
                     .buttonStyle(MixerGhostButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("EXPORT") { onExport() }
+                Button(confirmTitle) { onExport() }
                     .buttonStyle(MixerPrimaryButtonStyle())
                     .disabled(!canExport)
                     .keyboardShortcut(.defaultAction)
