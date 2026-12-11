@@ -58,10 +58,16 @@ public enum DeckTextFocus {
         return false
     }
 
+    /// Walks up from the hit view. A SwiftUI TextEditor is an `NSScrollView` whose
+    /// document view is an `NSTextView`, clipped by an `NSClipView`. A click can land
+    /// on that scroll view or clip view instead of the text view. A plain scroll view
+    /// (a list or a waveform) has some other document view and stays a normal click.
     public static func hitIsTextInput(_ view: NSView?) -> Bool {
         var current = view
         while let view = current {
             if view is NSTextView || view is NSTextField { return true }
+            if let scroll = view as? NSScrollView, scroll.documentView is NSTextView { return true }
+            if let clip = view as? NSClipView, clip.documentView is NSTextView { return true }
             current = view.superview
         }
         return false

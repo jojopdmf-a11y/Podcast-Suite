@@ -91,6 +91,28 @@ import Testing
     #expect(LoungeProjectNameFocus.shouldRelease(on: .escape))
 }
 
+@Test @MainActor func textInputHitCoversATextEditorScrollChainButNotAPlainScrollView() {
+    let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 180, height: 40))
+    text.isEditable = true
+    text.string = "Project notes"
+    let editor = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+    editor.documentView = text
+    let clip = editor.contentView
+    #expect(clip.documentView is NSTextView)
+
+    #expect(DeckTextFocus.hitIsTextInput(text))
+    #expect(DeckTextFocus.hitIsTextInput(editor))
+    #expect(DeckTextFocus.hitIsTextInput(clip))
+
+    let plainDocument = NSView(frame: NSRect(x: 0, y: 0, width: 180, height: 400))
+    let plain = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+    plain.documentView = plainDocument
+    #expect(plain.documentView is NSTextView == false)
+    #expect(DeckTextFocus.hitIsTextInput(plain) == false)
+    #expect(DeckTextFocus.hitIsTextInput(plain.contentView) == false)
+    #expect(DeckTextFocus.hitIsTextInput(plainDocument) == false)
+}
+
 @Test @MainActor func exportDefaultsStayPutAndALoungeMixLandsBesideTheSource() async throws {
     let scratch = FileManager.default.temporaryDirectory
         .appendingPathComponent("deck-export-\(UUID().uuidString)", isDirectory: true)

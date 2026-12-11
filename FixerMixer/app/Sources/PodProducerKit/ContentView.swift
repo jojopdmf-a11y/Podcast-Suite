@@ -254,9 +254,15 @@ struct ContentView: View {
     }
 
     /// Clicks on the desk leave a name field so the next Space can play. A text field keeps the click.
+    /// In the Lounge this desk is only TheDecks, and Project Notes is a sheet on top of it.
+    /// Resigning on a sheet click clears the notes caret. Standalone sheets keep the old path.
     private func installDeskFocusMonitor() {
         guard deskFocusMonitor == nil else { return }
+        let sheetsKeepFocus = chrome == .lounge
         deskFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            if sheetsKeepFocus, (event.window?.isSheet == true || event.window?.sheetParent != nil) {
+                return event
+            }
             guard let content = event.window?.contentView else { return event }
             let point = content.convert(event.locationInWindow, from: nil)
             let hit = content.hitTest(point)

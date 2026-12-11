@@ -324,6 +324,11 @@ struct ContentView: View {
     private func installProjectNameFocusMonitor() {
         guard projectNameFocusMonitor == nil else { return }
         projectNameFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            // Project Notes is a modal sheet. This monitor sees every window, and
+            // resigning first responder here would drop the notes caret on click.
+            if event.window?.isSheet == true || event.window?.sheetParent != nil {
+                return event
+            }
             guard let content = event.window?.contentView else { return event }
             let point = content.convert(event.locationInWindow, from: nil)
             let hit = content.hitTest(point)
