@@ -106,7 +106,13 @@ struct ContentView: View {
         content
         .background {
             // One shortcut for the whole desk. The header may draw Play twice while measuring a tight window.
-            Button("Play or pause") { session.togglePlay() }
+            Button("Play or pause") {
+                if chrome == .lounge {
+                    session.loungeTransportToggle()
+                } else {
+                    session.togglePlay()
+                }
+            }
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(session.isRecording || !session.hasSession)
                 .opacity(0)
@@ -233,13 +239,20 @@ struct ContentView: View {
 
     private func installSpacebarMonitor() {
         guard spaceMonitor == nil else { return }
+        // Lounge Space records the Stop return point. The monitor still swallows the key
+        // (returns nil) so the hidden shortcut does not toggle a second time.
+        let lounge = chrome == .lounge
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak session] event in
             // Space = play/pause (keyCode 49). Only skip while actively editing text.
             guard event.keyCode == 49 else { return event }
             if DeckTextFocus.isActivelyEditing(NSApp.keyWindow?.firstResponder) { return event }
             guard let session, !session.isBouncing else { return event }
             if session.isRecording || session.frameCount > 0 {
-                session.togglePlay()
+                if lounge {
+                    session.loungeTransportToggle()
+                } else {
+                    session.togglePlay()
+                }
                 return nil
             }
             return event
@@ -387,8 +400,9 @@ struct ContentView: View {
             reorderStrips: reorderStrips,
             dspPanelVisible: dspPanelVisible,
             showDSPButton: session.allowHidingDSP && dspHidden,
-            onBackToTop: { session.restartPlay() },
-            onTogglePlay: { session.togglePlay() },
+            onBackToTop: { session.loungeTransportBackToStart() },
+            onTogglePlay: { session.loungeTransportToggle() },
+            onStop: { session.loungeTransportStop() },
             onStandby: { session.toggleRecordStandby() },
             onRecord: { session.toggleRecord() },
             onNewTrack: { newTrack() },
@@ -493,24 +507,40 @@ struct ContentView: View {
                         help: "Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip."
                     ) { onAddSelectedDepot?() }
                 }
-                deskButton("BACK TO TOP", help: "Jump to the start of the timeline") {
-                    session.restartPlay()
+                if chrome == .lounge {
+                    LoungeTransportStrip(
+                        isPlaying: session.loungeTimelinePlaying,
+                        current: session.loungeTransportSeconds(session.playheadFrame),
+                        total: session.loungeTransportSeconds(session.frameCount),
+                        cyan: MixerTheme.cyan,
+                        text: MixerTheme.textPrimary,
+                        field: MixerTheme.bgBottom,
+                        ink: MixerTheme.bgBottom,
+                        buttonsEnabled: !session.isRecording,
+                        onBack: { session.loungeTransportBackToStart() },
+                        onPlayPause: { session.loungeTransportToggle() },
+                        onStop: { session.loungeTransportStop() }
+                    )
+                } else {
+                    deskButton("BACK TO TOP", help: "Jump to the start of the timeline") {
+                        session.restartPlay()
+                    }
+                    Button {
+                        session.togglePlay()
+                    } label: {
+                        Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(MixerPrimaryButtonStyle(compact: true))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(session.isRecording)
+                    .help(
+                        session.isRecording
+                            ? "Spacebar stops Record"
+                            : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
+                    )
                 }
-                Button {
-                    session.togglePlay()
-                } label: {
-                    Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                }
-                .buttonStyle(MixerPrimaryButtonStyle(compact: true))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(session.isRecording)
-                .help(
-                    session.isRecording
-                        ? "Spacebar stops Record"
-                        : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
-                )
                 Button("STANDBY") { session.toggleRecordStandby() }
                     .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
                     .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -1238,6 +1268,9 @@ struct ContentView: View {
     private func formatTime(_ frames: Int) -> String {
         guard session.sampleRate > 0 else { return "0:00" }
         let sec = Double(frames) / session.sampleRate
+        if chrome == .lounge {
+            return LoungeTransportClock.format(sec)
+        }
         return String(format: "%d:%02d", Int(sec) / 60, Int(sec) % 60)
     }
 

@@ -153,29 +153,20 @@ struct TrimmerWorkspaceView: View {
 
     private var toolRow: some View {
         HStack(spacing: 6) {
-            Button { togglePlay() } label: {
-                Image(systemName: transport.isPlaying ? "pause.fill" : "play.fill")
-                    .frame(width: 16)
-            }
-            .buttonStyle(LoungeButtonStyle(prominent: !transport.isPlaying))
-            .disabled(session.trimmerExporting)
-            .accessibilityIdentifier("thecut.play")
-            .help("Play from the playhead")
-            Button { transport.stop() } label: {
-                Image(systemName: "stop.fill")
-                    .frame(width: 16)
-            }
-            .buttonStyle(LoungeButtonStyle())
-            .accessibilityIdentifier("thecut.stop")
-            .help("Stop")
-            Text("\(clock(transport.playhead, tenths: true))  /  \(clock(max(shown.timelineEnd, transport.playhead), tenths: false))")
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundStyle(LoungeTheme.text)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 7).fill(LoungeTheme.field))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(LoungeTheme.cyan.opacity(0.35), lineWidth: 1))
-                .accessibilityIdentifier("thecut.time")
+            LoungeTransportStrip(
+                isPlaying: transport.isPlaying,
+                current: transport.playhead,
+                total: max(shown.timelineEnd, transport.playhead),
+                cyan: LoungeTheme.cyan,
+                text: LoungeTheme.text,
+                field: LoungeTheme.field,
+                ink: Color(red: 0.03, green: 0.08, blue: 0.10),
+                tenthsOnCurrent: true,
+                playEnabled: !session.trimmerExporting,
+                onBack: { backToStart() },
+                onPlayPause: { togglePlay() },
+                onStop: { transport.loungeStop() }
+            )
             Rectangle().fill(LoungeTheme.cyan.opacity(0.25)).frame(width: 1, height: 18)
             Button("Split") { split() }
                 .buttonStyle(LoungeButtonStyle())
@@ -1078,7 +1069,13 @@ struct TrimmerWorkspaceView: View {
             return
         }
         session.stopDepotPlayback()
+        transport.armLoungePlayStart()
         transport.play(document: shown) { url(for: $0) }
+    }
+
+    private func backToStart() {
+        transport.message = nil
+        transport.loungeBackToStart(document: shown) { url(for: $0) }
     }
 
     private func seek(_ time: Double) {
@@ -1452,20 +1449,6 @@ struct TrimmerWorkspaceView: View {
         case .introsOutrosAds: LoungeTheme.original
         case .musicBeds: LoungeTheme.result
         }
-    }
-
-    private func clock(_ seconds: Double, tenths: Bool) -> String {
-        let clamped = max(0, seconds)
-        let whole = Int(clamped)
-        let hours = whole / 3600
-        let minutes = (whole % 3600) / 60
-        let secs = clamped - Double(hours * 3600 + minutes * 60)
-        if hours > 0 {
-            if tenths { return String(format: "%d:%02d:%04.1f", hours, minutes, secs) }
-            return String(format: "%d:%02d:%02d", hours, minutes, Int(secs))
-        }
-        if tenths { return String(format: "%d:%04.1f", minutes, secs) }
-        return String(format: "%d:%02d", minutes, Int(secs.rounded(.down)))
     }
 
     private func overlapPairs(_ clips: [TrimmerClip]) -> [OverlapPair] {

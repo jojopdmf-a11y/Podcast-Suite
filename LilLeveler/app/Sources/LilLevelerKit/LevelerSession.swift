@@ -31,6 +31,8 @@ public final class LevelerSession: ObservableObject {
     /// false = PRE (source), true = POST (leveled)
     @Published var playAfter = false
     @Published var playheadFrame = 0
+    /// Seconds Lounge Stop returns to. Standalone playback does not read this.
+    private var loungePlayStartSeconds: Double = 0
     @Published var durationFrames = 0
     @Published var sampleRate: Double = 44100
     @Published var isScrubbing = false
@@ -880,6 +882,79 @@ public final class LevelerSession: ObservableObject {
         }
     }
 
+    /// Lounge Play / Space. Does not replace `togglePlayback`, which standalone still uses.
+    func loungeTransportToggle() {
+        if isPlaying {
+            playback.pause()
+            isPlaying = false
+            playheadFrame = playback.currentFrame()
+            status = "Paused · \(Self.formatTime(seconds: playheadSeconds))"
+            return
+        }
+        guard sourceStore != nil else { return }
+        let origin = playheadSeconds
+        do {
+            try playback.start()
+            var model = LoungeTransportModel(playhead: origin, isPlaying: false, playStartTime: loungePlayStartSeconds)
+            model.play()
+            loungePlayStartSeconds = model.playStartTime
+            isPlaying = true
+            status = playingStatus()
+        } catch {
+            isPlaying = false
+            status = error.localizedDescription
+        }
+    }
+
+    /// Lounge Stop. Leaves the playhead at the start of this playback, then at 0:00 on the next press.
+    /// `stopPlayback()` still resets to 0 for leaving the room and loading a file.
+    func loungeTransportStop() {
+        let wasPlaying = isPlaying
+        if wasPlaying {
+            playback.pause()
+            isPlaying = false
+            playheadFrame = playback.currentFrame()
+        }
+        var model = LoungeTransportModel(
+            playhead: playheadSeconds,
+            isPlaying: wasPlaying,
+            playStartTime: loungePlayStartSeconds
+        )
+        model.stop()
+        loungePlayStartSeconds = model.playStartTime
+        loungePlacePlayhead(model.playhead)
+        isPlaying = false
+    }
+
+    /// Lounge Back to start. A running play continues from 0:00 and Stop will return there.
+    func loungeTransportBackToStart() {
+        let wasPlaying = isPlaying
+        var model = LoungeTransportModel(
+            playhead: playheadSeconds,
+            isPlaying: wasPlaying,
+            playStartTime: loungePlayStartSeconds
+        )
+        model.backToStart()
+        loungePlayStartSeconds = model.playStartTime
+        loungePlacePlayhead(0)
+        if wasPlaying {
+            isPlaying = true
+        }
+    }
+
+    private func loungePlacePlayhead(_ seconds: Double) {
+        let safe = seconds.isFinite ? max(0, seconds) : 0
+        var frame = 0
+        if sampleRate > 0 {
+            frame = Int((safe * sampleRate).rounded(.down))
+        }
+        if durationFrames > 0 {
+            frame = min(frame, durationFrames)
+        }
+        playback.seek(frame: frame)
+        playheadFrame = frame
+    }
+
     func togglePlayback() {
         if isPlaying {
             playback.pause()
@@ -944,6 +1019,7 @@ public final class LevelerSession: ObservableObject {
         isPlaying = false
         isScrubbing = false
         playheadFrame = 0
+        loungePlayStartSeconds = 0
     }
 
     /// Stops the transport only when it is running, so a paused playhead stays put.

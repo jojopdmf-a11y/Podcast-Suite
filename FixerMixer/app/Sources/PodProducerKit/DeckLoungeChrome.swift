@@ -277,6 +277,7 @@ struct DeckLoungeHeader: View {
     var showDSPButton: Bool
     var onBackToTop: () -> Void
     var onTogglePlay: () -> Void
+    var onStop: () -> Void
     var onStandby: () -> Void
     var onRecord: () -> Void
     var onNewTrack: () -> Void
@@ -310,22 +311,21 @@ struct DeckLoungeHeader: View {
         .accessibilityIdentifier(dspPanelVisible ? "decks.loungeHeader" : "decks.loungeHeader")
     }
 
-    /// Back to Top, Play, Standby, and Record stay side by side. They do not stack.
+    /// Back, Play, and Stop stay on one line with Standby and Record. They do not stack.
     private var transport: some View {
         HStack(spacing: 6) {
-            ghost("BACK TO TOP", help: "Jump to the start of the timeline", action: onBackToTop)
-            Button(action: onTogglePlay) {
-                Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .lineLimit(1)
-            }
-            .buttonStyle(MixerPrimaryButtonStyle(compact: true))
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(session.isRecording)
-            .help(
-                session.isRecording
-                    ? "Spacebar stops Record"
-                    : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
+            LoungeTransportStrip(
+                isPlaying: session.loungeTimelinePlaying,
+                current: session.loungeTransportSeconds(session.playheadFrame),
+                total: session.loungeTransportSeconds(session.frameCount),
+                cyan: MixerTheme.cyan,
+                text: MixerTheme.textPrimary,
+                field: MixerTheme.bgBottom,
+                ink: MixerTheme.bgBottom,
+                buttonsEnabled: !session.isRecording,
+                onBack: onBackToTop,
+                onPlayPause: onTogglePlay,
+                onStop: onStop
             )
             Button("STANDBY", action: onStandby)
                 .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
