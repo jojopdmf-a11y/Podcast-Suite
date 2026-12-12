@@ -1,6 +1,37 @@
 import Testing
 @testable import PodProducerKit
 
+@Test @MainActor func spacebarWhileRecordingStopsAndStaysStopped() {
+    let session = MixerSession()
+    session.isRecording = true
+    session.isRecordStandby = true
+    session.isPlaying = true
+    var reentered = false
+    session.onRecordingFlagChanged = { recording in
+        guard recording == false, reentered == false else { return }
+        reentered = true
+        session.loungeTransportSpacebar()
+    }
+    session.loungeTransportSpacebar()
+    #expect(reentered)
+    #expect(session.isRecording == false)
+    #expect(session.isPlaying == false)
+    #expect(session.isRecordStandby == false)
+    #expect(session.status.hasPrefix("Recorded in this window"))
+    #expect(session.status.hasPrefix("Playing") == false)
+}
+
+@Test @MainActor func spacebarWhileStandbyLeavesStandbyStopped() {
+    let session = MixerSession()
+    session.isRecordStandby = true
+    session.isPlaying = true
+    session.loungeTransportSpacebar()
+    #expect(session.isRecording == false)
+    #expect(session.isRecordStandby == false)
+    #expect(session.isPlaying == false)
+    #expect(session.status != "Playing…")
+}
+
 @Test func playRecordsTheStartAndPauseKeepsThePlayhead() {
     var model = LoungeTransportModel()
     model.seek(to: 12)

@@ -37,6 +37,28 @@ private func deleteSpacebarDefaults(_ suite: String, _ defaults: UserDefaults) {
     #expect(defaults.string(forKey: LoungeSpacebarStopSetting.defaultsKey) == "returnToStart")
 }
 
+@Test func settingsOpenReadsWithoutWritingAndChoosingStayWritesTheKey() {
+    let (suite, defaults) = privateSpacebarDefaults()
+    defer { deleteSpacebarDefaults(suite, defaults) }
+    var selection = LoungeSpacebarStopSetting.read(from: defaults)
+    #expect(selection == .returnToStart)
+    selection = LoungeSpacebarStopSetting.read(from: defaults)
+    #expect(defaults.object(forKey: LoungeSpacebarStopSetting.defaultsKey) == nil)
+    let newValue = LoungeSpacebarStopBehavior.stayInPlace
+    selection = newValue
+    LoungeSpacebarStopSetting.apply(newValue, to: defaults)
+    #expect(selection == .stayInPlace)
+    #expect(defaults.string(forKey: LoungeSpacebarStopSetting.defaultsKey) == "stayInPlace")
+    LoungeSpacebarStopSetting.apply(.returnToStart, to: defaults)
+    #expect(selection == .stayInPlace)
+    selection = .returnToStart
+    #expect(defaults.string(forKey: LoungeSpacebarStopSetting.defaultsKey) == "returnToStart")
+}
+
+@Test func spacebarPreferenceKeyIsTheSharedStandardKey() {
+    #expect(LoungeSpacebarStopSetting.defaultsKey == "podparlor.spacebarStopBehavior")
+}
+
 @Test func readingTheSpacebarDefaultDoesNotCreateTheKey() {
     let (suite, defaults) = privateSpacebarDefaults()
     defer { deleteSpacebarDefaults(suite, defaults) }

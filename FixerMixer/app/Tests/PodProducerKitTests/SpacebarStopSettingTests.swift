@@ -37,6 +37,10 @@ private func deleteSpacebarDefaults(_ suite: String, _ defaults: UserDefaults) {
     #expect(defaults.string(forKey: LoungeSpacebarStopSetting.defaultsKey) == "returnToStart")
 }
 
+@Test func spacebarPreferenceKeyIsTheSharedStandardKey() {
+    #expect(LoungeSpacebarStopSetting.defaultsKey == "podparlor.spacebarStopBehavior")
+}
+
 @Test func readingTheSpacebarDefaultDoesNotCreateTheKey() {
     let (suite, defaults) = privateSpacebarDefaults()
     defer { deleteSpacebarDefaults(suite, defaults) }

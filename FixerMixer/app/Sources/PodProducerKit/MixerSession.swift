@@ -1755,15 +1755,31 @@ final class MixerSession: ObservableObject {
         }
     }
 
-    /// Lounge Space. Recording still ends the take. Standby still leaves Standby.
-    /// While playing, the Settings preference either returns to the start or pauses in place.
-    /// The preference is read at the moment Space is pressed.
+    /// True while Space is ending a take, so a second delivery of that same key
+    /// cannot fall through and start playback.
+    private var spacebarEndingTake = false
+
+    /// Lounge Space. Recording still ends the take and leaves the transport stopped.
+    /// Standby still leaves Standby. While playing, the Settings preference either
+    /// returns to the start or pauses in place. The preference is read at the moment
+    /// Space is pressed, and only for playback.
     func loungeTransportSpacebar() {
-        let behavior = LoungeSpacebarStopSetting.read()
+        if spacebarEndingTake { return }
         if isRecording {
+            spacebarEndingTake = true
+            defer { spacebarEndingTake = false }
+            // A take is recorded with Standby still on. stopRecord() would start
+            // the engine again for live meters, and the playhead is already at the
+            // end of the take, so that restart (or a second Space) plays from 0:00.
+            isRecordStandby = false
             stopRecord()
+            if isPlaying {
+                engine.stop()
+                isPlaying = false
+            }
             return
         }
+        let behavior = LoungeSpacebarStopSetting.read()
         if isRecordStandby {
             stopRecordStandby()
             return

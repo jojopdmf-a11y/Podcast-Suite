@@ -82,6 +82,48 @@ public enum DeckTextFocus {
     }
 }
 
+/// The window a Lounge monitor was installed for. The monitor closure reads
+/// `window` when the event arrives, after the view has been attached.
+@MainActor
+public final class DeskHostWindow {
+    public weak var window: NSWindow?
+    public init() {}
+}
+
+/// Local monitors see every window in the app. Lounge click and Space handlers
+/// act only on the desk that installed them.
+@MainActor
+public enum DeskEventScope {
+    public static func isOwnWindow(_ window: NSWindow?, host: NSWindow?) -> Bool {
+        guard let host, let window else { return false }
+        return window === host
+    }
+}
+
+/// Writes the SwiftUI view's window into `host` once AppKit has attached it.
+public struct DeskHostWindowReader: NSViewRepresentable {
+    public var host: DeskHostWindow
+
+    public init(host: DeskHostWindow) {
+        self.host = host
+    }
+
+    public func makeNSView(context: Context) -> NSView {
+        NSView(frame: .zero)
+    }
+
+    public func updateNSView(_ nsView: NSView, context: Context) {
+        let host = host
+        if let window = nsView.window {
+            host.window = window
+        } else {
+            DispatchQueue.main.async {
+                host.window = nsView.window
+            }
+        }
+    }
+}
+
 /// Enter and Escape leave the Lounge project name so the next Space can play.
 @MainActor
 public enum LoungeProjectNameFocus {
