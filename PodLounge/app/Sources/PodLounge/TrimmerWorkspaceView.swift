@@ -103,7 +103,7 @@ struct TrimmerWorkspaceView: View {
                     .keyboardShortcut(.deleteForward, modifiers: [])
                     .labelsHidden()
                     .frame(width: 0, height: 0)
-                Button("") { togglePlay() }
+                Button("") { spacebarToggle() }
                     .keyboardShortcut(.space, modifiers: [])
                     .labelsHidden()
                     .frame(width: 0, height: 0)
@@ -1056,6 +1056,18 @@ struct TrimmerWorkspaceView: View {
         bindUndo()
         editor.edit(label, body)
         transport.applyMix(editor.document)
+    }
+
+    /// Space. While playing, the Settings preference either returns to the start or pauses in place.
+    /// The on-screen play button stays on `togglePlay` and always pauses in place.
+    private func spacebarToggle() {
+        let behavior = LoungeSpacebarStopSetting.read()
+        if transport.isPlaying, behavior == .returnToStart {
+            transport.message = nil
+            transport.loungeStop()
+            return
+        }
+        togglePlay()
     }
 
     private func togglePlay() {

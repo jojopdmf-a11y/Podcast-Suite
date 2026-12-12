@@ -5,6 +5,30 @@ import SwiftUI
 // One shared type is not possible. PodProducerKit and LilLevelerKit do not depend on PodLoungeCore
 // (standalone apps use those kits), and PodLounge cannot add a new package. Keep the three copies in sync.
 
+/// What Space does when it stops playback. The on-screen play button does not use this.
+enum LoungeSpacebarStopBehavior: String, Equatable, Hashable, Sendable {
+    case returnToStart = "returnToStart"
+    case stayInPlace = "stayInPlace"
+}
+
+/// `UserDefaults.standard` key `podparlor.spacebarStopBehavior`. Reading never writes.
+/// A missing or unknown value means return to where playback started.
+enum LoungeSpacebarStopSetting {
+    static let defaultsKey = "podparlor.spacebarStopBehavior"
+
+    static func read(from defaults: UserDefaults = .standard) -> LoungeSpacebarStopBehavior {
+        guard let raw = defaults.string(forKey: defaultsKey) else { return .returnToStart }
+        return LoungeSpacebarStopBehavior(rawValue: raw) ?? .returnToStart
+    }
+
+    /// Settings picker. Skips the write when the choice is already in effect, so opening
+    /// Settings while the key is missing does not create it.
+    static func apply(_ behavior: LoungeSpacebarStopBehavior, to defaults: UserDefaults = .standard) {
+        guard behavior != read(from: defaults) else { return }
+        defaults.set(behavior.rawValue, forKey: defaultsKey)
+    }
+}
+
 struct LoungeTransportModel: Equatable, Sendable {
     var playhead: Double
     var isPlaying: Bool
@@ -34,6 +58,21 @@ struct LoungeTransportModel: Equatable, Sendable {
     mutating func togglePlayPause() {
         if isPlaying {
             pause()
+        } else {
+            play()
+        }
+    }
+
+    /// Spacebar. While playing, return to the start or pause in place.
+    /// While stopped, start from the playhead and record that point.
+    /// The on-screen play button stays on `togglePlayPause` and always pauses in place.
+    mutating func spacebar(stopBehavior: LoungeSpacebarStopBehavior) {
+        if isPlaying {
+            if stopBehavior == .returnToStart {
+                stop()
+            } else {
+                pause()
+            }
         } else {
             play()
         }

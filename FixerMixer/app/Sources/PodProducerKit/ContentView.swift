@@ -108,7 +108,7 @@ struct ContentView: View {
             // One shortcut for the whole desk. The header may draw Play twice while measuring a tight window.
             Button("Play or pause") {
                 if chrome == .lounge {
-                    session.loungeTransportToggle()
+                    session.loungeTransportSpacebar()
                 } else {
                     session.togglePlay()
                 }
@@ -239,8 +239,8 @@ struct ContentView: View {
 
     private func installSpacebarMonitor() {
         guard spaceMonitor == nil else { return }
-        // Lounge Space records the Stop return point. The monitor still swallows the key
-        // (returns nil) so the hidden shortcut does not toggle a second time.
+        // Lounge Space reads the stop preference. The monitor still swallows the key
+        // (returns nil) so the hidden shortcut does not run a second time.
         let lounge = chrome == .lounge
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak session] event in
             // Space = play/pause (keyCode 49). Only skip while actively editing text.
@@ -249,7 +249,7 @@ struct ContentView: View {
             guard let session, !session.isBouncing else { return event }
             if session.isRecording || session.frameCount > 0 {
                 if lounge {
-                    session.loungeTransportToggle()
+                    session.loungeTransportSpacebar()
                 } else {
                     session.togglePlay()
                 }

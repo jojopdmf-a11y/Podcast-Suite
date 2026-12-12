@@ -871,6 +871,21 @@ public struct LevelerRootView: View {
         .levelerPanel()
     }
 
+    /// Space in TheRoof. The play icon pauses in place. Standalone keeps Space on its PLAY button.
+    private var loungeSpacebarButton: some View {
+        Button("") {
+            if !session.isPlaying {
+                onPlaybackWillStart?()
+            }
+            session.loungeTransportSpacebar()
+        }
+        .keyboardShortcut(.space, modifiers: [])
+        .disabled(!session.hasFile || session.isBusy)
+        .labelsHidden()
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
     private var transportRow: some View {
         VStack(alignment: .leading, spacing: mode == .lounge ? 6 : 10) {
             HStack(spacing: 12) {
@@ -884,7 +899,6 @@ public struct LevelerRootView: View {
                         field: LevelerTheme.bgBottom,
                         ink: LevelerTheme.bgBottom,
                         buttonsEnabled: session.hasFile && !session.isBusy,
-                        playShortcut: true,
                         onBack: { session.loungeTransportBackToStart() },
                         onPlayPause: {
                             if !session.isPlaying {
@@ -894,6 +908,7 @@ public struct LevelerRootView: View {
                         },
                         onStop: { session.loungeTransportStop() }
                     )
+                    .background { loungeSpacebarButton }
                 } else {
                     Button(session.isPlaying ? "PAUSE" : "PLAY") {
                         if !session.isPlaying {

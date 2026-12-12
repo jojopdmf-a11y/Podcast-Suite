@@ -1723,7 +1723,8 @@ final class MixerSession: ObservableObject {
         return Double(max(0, frames)) / sampleRate
     }
 
-    /// Lounge Play / Space. Standby still only leaves Standby. Record still ends only from here when Space asks.
+    /// Lounge on-screen Play / Pause. Stays in place. Space uses `loungeTransportSpacebar`.
+    /// Standby still only leaves Standby. Record still ends only from here when Space asks.
     func loungeTransportToggle() {
         if isRecording {
             stopRecord()
@@ -1752,6 +1753,26 @@ final class MixerSession: ObservableObject {
         } catch {
             status = error.localizedDescription
         }
+    }
+
+    /// Lounge Space. Recording still ends the take. Standby still leaves Standby.
+    /// While playing, the Settings preference either returns to the start or pauses in place.
+    /// The preference is read at the moment Space is pressed.
+    func loungeTransportSpacebar() {
+        let behavior = LoungeSpacebarStopSetting.read()
+        if isRecording {
+            stopRecord()
+            return
+        }
+        if isRecordStandby {
+            stopRecordStandby()
+            return
+        }
+        if isPlaying, behavior == .returnToStart {
+            loungeTransportStop()
+            return
+        }
+        loungeTransportToggle()
     }
 
     /// Lounge Stop. Leaves Standby. Does not end a take — STOP REC is the only way to do that.

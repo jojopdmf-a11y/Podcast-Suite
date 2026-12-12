@@ -65,6 +65,13 @@ struct PodLoungeApp: App {
                 }
             }
         }
+
+        // Shown from the app menu (Settings… / ⌘,) only. It does not open with the main window.
+        Settings {
+            LoungeSettingsView()
+        }
+        .windowResizability(.contentSize)
+        .defaultSize(width: 480, height: 220)
     }
 
     private func recentTitle(_ url: URL) -> String {

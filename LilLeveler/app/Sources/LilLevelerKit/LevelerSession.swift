@@ -882,7 +882,8 @@ public final class LevelerSession: ObservableObject {
         }
     }
 
-    /// Lounge Play / Space. Does not replace `togglePlayback`, which standalone still uses.
+    /// Lounge on-screen Play / Pause. Stays in place. Space uses `loungeTransportSpacebar`.
+    /// Does not replace `togglePlayback`, which standalone still uses.
     func loungeTransportToggle() {
         if isPlaying {
             playback.pause()
@@ -904,6 +905,17 @@ public final class LevelerSession: ObservableObject {
             isPlaying = false
             status = error.localizedDescription
         }
+    }
+
+    /// Lounge Space. While playing, the Settings preference either returns to the start or pauses in place.
+    /// The preference is read at the moment Space is pressed. The on-screen button stays on `loungeTransportToggle`.
+    func loungeTransportSpacebar() {
+        let behavior = LoungeSpacebarStopSetting.read()
+        if isPlaying, behavior == .returnToStart {
+            loungeTransportStop()
+            return
+        }
+        loungeTransportToggle()
     }
 
     /// Lounge Stop. Leaves the playhead at the start of this playback, then at 0:00 on the next press.
