@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var depotDragStart: CGFloat?
     @State private var windowFitReport = ""
     @State private var projectNameFocusMonitor: Any?
+    @State private var hostWindow = DeskHostWindow()
     @FocusState private var projectNameFocused: Bool
     /// One-shot for `-UITestAutoOpen`. A second `onAppear` must not create the project again.
     @State private var didDebugOpen = false
@@ -96,6 +97,9 @@ struct ContentView: View {
         .onChange(of: session.activeWorkspace) { _, _ in
             session.stopDepotPlayback()
             releaseProjectNameFocus()
+        }
+        .background {
+            DeskHostWindowReader(host: hostWindow)
         }
         .onAppear {
             installProjectNameFocusMonitor()
@@ -323,9 +327,14 @@ struct ContentView: View {
 
     private func installProjectNameFocusMonitor() {
         guard projectNameFocusMonitor == nil else { return }
+        let host = hostWindow
         projectNameFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            // Project Notes is a modal sheet. This monitor sees every window, and
-            // resigning first responder here would drop the notes caret on click.
+            // This monitor sees every window. Settings and other rooms are not
+            // this desk, and resigning there cancels the click (the Spacebar
+            // radio never moved). Only the Lounge window is ours.
+            guard DeskEventScope.isOwnWindow(event.window, host: host.window) else { return event }
+            // Project Notes is a modal sheet. Resigning first responder here
+            // would drop the notes caret on click.
             if event.window?.isSheet == true || event.window?.sheetParent != nil {
                 return event
             }

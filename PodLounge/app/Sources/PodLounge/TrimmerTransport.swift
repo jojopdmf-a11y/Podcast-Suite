@@ -30,6 +30,9 @@ final class TrimmerTransport: ObservableObject {
     private var timer: Timer?
     private var startedAt = Date()
     private var startedPlayhead = 0.0
+    /// Where Lounge Stop returns. Set only when Play actually starts, not when a scrub restarts audio.
+    private var loungePlayStartTime = 0.0
+    private var armLoungeStart = false
 
     private static var silentMeters: [TrimmerTrackID: TrimmerMeterReading] {
         var meters: [TrimmerTrackID: TrimmerMeterReading] = [:]
@@ -90,7 +93,42 @@ final class TrimmerTransport: ObservableObject {
         }
     }
 
+    /// The next successful `play` records Stop's return point. Scrubbing does not call this.
+    func armLoungePlayStart() {
+        armLoungeStart = true
+    }
+
+    /// Stop button. Pause-in-place stays on `stop()`, which rulers and edits still use.
+    func loungeStop() {
+        let wasPlaying = isPlaying
+        if wasPlaying {
+            stop()
+        }
+        var model = LoungeTransportModel(
+            playhead: playhead,
+            isPlaying: wasPlaying,
+            playStartTime: loungePlayStartTime
+        )
+        model.stop()
+        loungePlayStartTime = model.playStartTime
+        setPlayhead(model.playhead)
+    }
+
+    /// Skip to 0:00. Audio that was already running keeps running, and Stop's return point becomes 0.
+    func loungeBackToStart(document: TrimmerDocument, urlFor: (String) -> URL?) {
+        var model = LoungeTransportModel(
+            playhead: playhead,
+            isPlaying: isPlaying,
+            playStartTime: loungePlayStartTime
+        )
+        model.backToStart()
+        loungePlayStartTime = model.playStartTime
+        seek(to: 0, document: document, urlFor: urlFor)
+    }
+
     func play(document: TrimmerDocument, urlFor: (String) -> URL?) {
+        let recordStart = armLoungeStart
+        armLoungeStart = false
         stop()
         message = nil
         prepareGraph()
@@ -149,6 +187,9 @@ final class TrimmerTransport: ObservableObject {
         }
         startedAt = Date().addingTimeInterval(lead)
         startedPlayhead = start
+        if recordStart {
+            loungePlayStartTime = start
+        }
         isPlaying = true
         let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             Task { @MainActor in

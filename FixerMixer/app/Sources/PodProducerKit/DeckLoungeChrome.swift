@@ -82,6 +82,48 @@ public enum DeckTextFocus {
     }
 }
 
+/// The window a Lounge monitor was installed for. The monitor closure reads
+/// `window` when the event arrives, after the view has been attached.
+@MainActor
+public final class DeskHostWindow {
+    public weak var window: NSWindow?
+    public init() {}
+}
+
+/// Local monitors see every window in the app. Lounge click and Space handlers
+/// act only on the desk that installed them.
+@MainActor
+public enum DeskEventScope {
+    public static func isOwnWindow(_ window: NSWindow?, host: NSWindow?) -> Bool {
+        guard let host, let window else { return false }
+        return window === host
+    }
+}
+
+/// Writes the SwiftUI view's window into `host` once AppKit has attached it.
+public struct DeskHostWindowReader: NSViewRepresentable {
+    public var host: DeskHostWindow
+
+    public init(host: DeskHostWindow) {
+        self.host = host
+    }
+
+    public func makeNSView(context: Context) -> NSView {
+        NSView(frame: .zero)
+    }
+
+    public func updateNSView(_ nsView: NSView, context: Context) {
+        let host = host
+        if let window = nsView.window {
+            host.window = window
+        } else {
+            DispatchQueue.main.async {
+                host.window = nsView.window
+            }
+        }
+    }
+}
+
 /// Enter and Escape leave the Lounge project name so the next Space can play.
 @MainActor
 public enum LoungeProjectNameFocus {
@@ -277,6 +319,7 @@ struct DeckLoungeHeader: View {
     var showDSPButton: Bool
     var onBackToTop: () -> Void
     var onTogglePlay: () -> Void
+    var onStop: () -> Void
     var onStandby: () -> Void
     var onRecord: () -> Void
     var onNewTrack: () -> Void
@@ -310,22 +353,21 @@ struct DeckLoungeHeader: View {
         .accessibilityIdentifier(dspPanelVisible ? "decks.loungeHeader" : "decks.loungeHeader")
     }
 
-    /// Back to Top, Play, Standby, and Record stay side by side. They do not stack.
+    /// Back, Play, and Stop stay on one line with Standby and Record. They do not stack.
     private var transport: some View {
         HStack(spacing: 6) {
-            ghost("BACK TO TOP", help: "Jump to the start of the timeline", action: onBackToTop)
-            Button(action: onTogglePlay) {
-                Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .lineLimit(1)
-            }
-            .buttonStyle(MixerPrimaryButtonStyle(compact: true))
-            .fixedSize(horizontal: true, vertical: false)
-            .disabled(session.isRecording)
-            .help(
-                session.isRecording
-                    ? "Spacebar stops Record"
-                    : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
+            LoungeTransportStrip(
+                isPlaying: session.loungeTimelinePlaying,
+                current: session.loungeTransportSeconds(session.playheadFrame),
+                total: session.loungeTransportSeconds(session.frameCount),
+                cyan: MixerTheme.cyan,
+                text: MixerTheme.textPrimary,
+                field: MixerTheme.bgBottom,
+                ink: MixerTheme.bgBottom,
+                buttonsEnabled: !session.isRecording,
+                onBack: onBackToTop,
+                onPlayPause: onTogglePlay,
+                onStop: onStop
             )
             Button("STANDBY", action: onStandby)
                 .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))

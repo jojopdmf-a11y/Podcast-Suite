@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var isDropTargeted = false
     @State private var spaceMonitor: Any?
     @State private var deskFocusMonitor: Any?
+    @State private var hostWindow = DeskHostWindow()
     /// Hidden only while `session.allowHidingDSP` is on. A new mixer starts with the panel shown.
     @State private var dspHidden = false
     @State private var showAbout = false
@@ -66,6 +67,11 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
+        .background {
+            if chrome == .lounge {
+                DeskHostWindowReader(host: hostWindow)
+            }
+        }
         // Min height keeps the fader throw usable and the DSP column on screen.
         .frame(
             minWidth: 960,
@@ -105,13 +111,19 @@ struct ContentView: View {
     private func applyOverlays<V: View>(_ content: V) -> some View {
         content
         .background {
-            // One shortcut for the whole desk. The header may draw Play twice while measuring a tight window.
-            Button("Play or pause") { session.togglePlay() }
+            // Standalone keeps one shortcut for the whole desk. Lounge Space is
+            // only the key monitor below. A second shortcut here fires again
+            // after that monitor stops a take, and playback then starts at 0:00.
+            if chrome != .lounge {
+                Button("Play or pause") {
+                    session.togglePlay()
+                }
                 .keyboardShortcut(.space, modifiers: [])
                 .disabled(session.isRecording || !session.hasSession)
                 .opacity(0)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
+            }
         }
         .popover(isPresented: $showInputPicker, arrowEdge: .top) {
             inputDeviceMenuContent
@@ -233,13 +245,28 @@ struct ContentView: View {
 
     private func installSpacebarMonitor() {
         guard spaceMonitor == nil else { return }
+        let lounge = chrome == .lounge
+        let host = hostWindow
         spaceMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak session] event in
             // Space = play/pause (keyCode 49). Only skip while actively editing text.
             guard event.keyCode == 49 else { return event }
-            if DeckTextFocus.isActivelyEditing(NSApp.keyWindow?.firstResponder) { return event }
+            if lounge {
+                // Settings and other windows keep the key. A repeat of the key
+                // that just stopped a take must not start playback.
+                guard DeskEventScope.isOwnWindow(event.window, host: host.window),
+                      event.window?.isKeyWindow == true else { return event }
+                if DeckTextFocus.isActivelyEditing(event.window?.firstResponder) { return event }
+                if event.isARepeat { return nil }
+            } else if DeckTextFocus.isActivelyEditing(NSApp.keyWindow?.firstResponder) {
+                return event
+            }
             guard let session, !session.isBouncing else { return event }
             if session.isRecording || session.frameCount > 0 {
-                session.togglePlay()
+                if lounge {
+                    session.loungeTransportSpacebar()
+                } else {
+                    session.togglePlay()
+                }
                 return nil
             }
             return event
@@ -258,10 +285,16 @@ struct ContentView: View {
     /// Resigning on a sheet click clears the notes caret. Standalone sheets keep the old path.
     private func installDeskFocusMonitor() {
         guard deskFocusMonitor == nil else { return }
-        let sheetsKeepFocus = chrome == .lounge
+        let lounge = chrome == .lounge
+        let host = hostWindow
         deskFocusMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-            if sheetsKeepFocus, (event.window?.isSheet == true || event.window?.sheetParent != nil) {
-                return event
+            if lounge {
+                // Same rule as the project-name monitor: Settings is another
+                // window, and a sheet click must not clear Project Notes.
+                guard DeskEventScope.isOwnWindow(event.window, host: host.window) else { return event }
+                if event.window?.isSheet == true || event.window?.sheetParent != nil {
+                    return event
+                }
             }
             guard let content = event.window?.contentView else { return event }
             let point = content.convert(event.locationInWindow, from: nil)
@@ -387,8 +420,9 @@ struct ContentView: View {
             reorderStrips: reorderStrips,
             dspPanelVisible: dspPanelVisible,
             showDSPButton: session.allowHidingDSP && dspHidden,
-            onBackToTop: { session.restartPlay() },
-            onTogglePlay: { session.togglePlay() },
+            onBackToTop: { session.loungeTransportBackToStart() },
+            onTogglePlay: { session.loungeTransportToggle() },
+            onStop: { session.loungeTransportStop() },
             onStandby: { session.toggleRecordStandby() },
             onRecord: { session.toggleRecord() },
             onNewTrack: { newTrack() },
@@ -493,24 +527,40 @@ struct ContentView: View {
                         help: "Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip."
                     ) { onAddSelectedDepot?() }
                 }
-                deskButton("BACK TO TOP", help: "Jump to the start of the timeline") {
-                    session.restartPlay()
+                if chrome == .lounge {
+                    LoungeTransportStrip(
+                        isPlaying: session.loungeTimelinePlaying,
+                        current: session.loungeTransportSeconds(session.playheadFrame),
+                        total: session.loungeTransportSeconds(session.frameCount),
+                        cyan: MixerTheme.cyan,
+                        text: MixerTheme.textPrimary,
+                        field: MixerTheme.bgBottom,
+                        ink: MixerTheme.bgBottom,
+                        buttonsEnabled: !session.isRecording,
+                        onBack: { session.loungeTransportBackToStart() },
+                        onPlayPause: { session.loungeTransportToggle() },
+                        onStop: { session.loungeTransportStop() }
+                    )
+                } else {
+                    deskButton("BACK TO TOP", help: "Jump to the start of the timeline") {
+                        session.restartPlay()
+                    }
+                    Button {
+                        session.togglePlay()
+                    } label: {
+                        Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(MixerPrimaryButtonStyle(compact: true))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(session.isRecording)
+                    .help(
+                        session.isRecording
+                            ? "Spacebar stops Record"
+                            : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
+                    )
                 }
-                Button {
-                    session.togglePlay()
-                } label: {
-                    Text(session.isPlaying && !session.isRecording && !session.isRecordStandby ? "PAUSE" : "PLAY")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .lineLimit(1)
-                }
-                .buttonStyle(MixerPrimaryButtonStyle(compact: true))
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(session.isRecording)
-                .help(
-                    session.isRecording
-                        ? "Spacebar stops Record"
-                        : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
-                )
                 Button("STANDBY") { session.toggleRecordStandby() }
                     .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
                     .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -1238,6 +1288,9 @@ struct ContentView: View {
     private func formatTime(_ frames: Int) -> String {
         guard session.sampleRate > 0 else { return "0:00" }
         let sec = Double(frames) / session.sampleRate
+        if chrome == .lounge {
+            return LoungeTransportClock.format(sec)
+        }
         return String(format: "%d:%02d", Int(sec) / 60, Int(sec) % 60)
     }
 

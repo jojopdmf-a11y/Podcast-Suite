@@ -514,6 +514,8 @@ final class MixerSession: ObservableObject {
     /// Voice slot id, stereo bed id (`musicID + slot`), or master.
     @Published var selectedChannelID: Int = 0
     @Published var playheadFrame: Int = 0
+    /// Frame Lounge Stop returns to. Recorded when timeline playback starts. Standalone play ignores it.
+    private var loungePlayStartFrame: Int = 0
     @Published var waveformPeaks: [Float] = []
     /// Left-to-right strip order (channel ids). Audio routing stays put.
     @Published var channelOrder: [Int] = []
@@ -664,6 +666,7 @@ final class MixerSession: ObservableObject {
         sampleRate = engine.sampleRate
         frameCount = 0
         playheadFrame = 0
+        loungePlayStartFrame = 0
         selectedChannelID = ChannelStripState.masterID
         autoMixMode = .off
         autoGainDb = []
@@ -1404,6 +1407,7 @@ final class MixerSession: ObservableObject {
             sampleRate = engine.sampleRate
             frameCount = engine.frameCount
             playheadFrame = 0
+            loungePlayStartFrame = 0
             if let first = voices.first {
                 selectedChannelID = first.id
             } else if let firstBed = stereos.first {
@@ -1653,6 +1657,7 @@ final class MixerSession: ObservableObject {
             sampleRate = engine.sampleRate
             frameCount = engine.frameCount
             playheadFrame = 0
+            loungePlayStartFrame = 0
             if !append {
                 lastMixURL = nil
                 autoMixMode = .off
@@ -1708,6 +1713,135 @@ final class MixerSession: ObservableObject {
         onParametersSynced?()
     }
 
+    /// Timeline playback, not Standby and not Record. The Lounge strip's play icon uses this.
+    var loungeTimelinePlaying: Bool {
+        isPlaying && !isRecording && !isRecordStandby
+    }
+
+    func loungeTransportSeconds(_ frames: Int) -> Double {
+        guard sampleRate > 0 else { return 0 }
+        return Double(max(0, frames)) / sampleRate
+    }
+
+    /// Lounge on-screen Play / Pause. Stays in place. Space uses `loungeTransportSpacebar`.
+    /// Standby still only leaves Standby. Record still ends only from here when Space asks.
+    func loungeTransportToggle() {
+        if isRecording {
+            stopRecord()
+            return
+        }
+        if isRecordStandby {
+            stopRecordStandby()
+            return
+        }
+        if isPlaying {
+            engine.stop()
+            isPlaying = false
+            playheadFrame = engine.currentFrame()
+            status = "Paused · \(formatDuration(frames: playheadFrame, rate: sampleRate))"
+            return
+        }
+        let origin = max(0, playheadFrame)
+        syncParamsToEngine()
+        do {
+            try engine.start(fromBeginning: false)
+            var model = LoungeTransportModel(playhead: Double(origin), isPlaying: false, playStartTime: Double(loungePlayStartFrame))
+            model.play()
+            loungePlayStartFrame = Int(model.playStartTime.rounded())
+            isPlaying = true
+            status = "Playing…"
+        } catch {
+            status = error.localizedDescription
+        }
+    }
+
+    /// True while Space is ending a take, so a second delivery of that same key
+    /// cannot fall through and start playback.
+    private var spacebarEndingTake = false
+
+    /// Lounge Space. Recording still ends the take and leaves the transport stopped.
+    /// Standby still leaves Standby. While playing, the Settings preference either
+    /// returns to the start or pauses in place. The preference is read at the moment
+    /// Space is pressed, and only for playback.
+    func loungeTransportSpacebar() {
+        if spacebarEndingTake { return }
+        if isRecording {
+            spacebarEndingTake = true
+            defer { spacebarEndingTake = false }
+            // A take is recorded with Standby still on. stopRecord() would start
+            // the engine again for live meters, and the playhead is already at the
+            // end of the take, so that restart (or a second Space) plays from 0:00.
+            isRecordStandby = false
+            stopRecord()
+            if isPlaying {
+                engine.stop()
+                isPlaying = false
+            }
+            return
+        }
+        let behavior = LoungeSpacebarStopSetting.read()
+        if isRecordStandby {
+            stopRecordStandby()
+            return
+        }
+        if isPlaying, behavior == .returnToStart {
+            loungeTransportStop()
+            return
+        }
+        loungeTransportToggle()
+    }
+
+    /// Lounge Stop. Leaves Standby. Does not end a take — STOP REC is the only way to do that.
+    func loungeTransportStop() {
+        guard !isRecording else { return }
+        let wasTimeline = loungeTimelinePlaying
+        if isRecordStandby {
+            stopRecordStandby()
+        }
+        var frame = playheadFrame
+        if wasTimeline {
+            engine.stop()
+            isPlaying = false
+            frame = engine.currentFrame()
+            playheadFrame = frame
+        }
+        var model = LoungeTransportModel(
+            playhead: Double(frame),
+            isPlaying: wasTimeline,
+            playStartTime: Double(loungePlayStartFrame)
+        )
+        model.stop()
+        loungePlayStartFrame = Int(model.playStartTime.rounded())
+        parkLoungePlayhead(atFrame: Int(model.playhead.rounded()))
+        status = "Stopped · \(formatDuration(frames: playheadFrame, rate: sampleRate))"
+    }
+
+    /// Lounge Back to start. Jumps to frame 0 without starting playback. A running play continues from 0.
+    func loungeTransportBackToStart() {
+        guard !isRecording else { return }
+        let playing = loungeTimelinePlaying
+        var model = LoungeTransportModel(
+            playhead: Double(playheadFrame),
+            isPlaying: playing,
+            playStartTime: Double(loungePlayStartFrame)
+        )
+        model.backToStart()
+        loungePlayStartFrame = Int(model.playStartTime.rounded())
+        engine.seek(toFrame: 0)
+        playheadFrame = 0
+        if playing {
+            status = "Playing…"
+        }
+    }
+
+    /// Moves the engine playhead without calling `start`. Used by the Lounge strip only.
+    private func parkLoungePlayhead(atFrame frame: Int) {
+        let target = max(0, frame)
+        engine.seek(toFrame: target)
+        playheadFrame = engine.currentFrame()
+        isPlaying = false
+    }
+
     func togglePlay() {
         if isRecording {
             stopRecord()
@@ -1746,6 +1880,7 @@ final class MixerSession: ObservableObject {
         do {
             try engine.start(fromBeginning: true)
             playheadFrame = 0
+            loungePlayStartFrame = 0
             isPlaying = true
             status = "Playing from start…"
         } catch {
@@ -2000,6 +2135,7 @@ final class MixerSession: ObservableObject {
         lastMixURL = nil
         frameCount = 0
         playheadFrame = 0
+        loungePlayStartFrame = 0
         waveformPeaks = []
         channelOrder = []
         selectedChannelID = ChannelStripState.masterID

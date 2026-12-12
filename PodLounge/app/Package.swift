@@ -40,6 +40,8 @@ let package = Package(
             name: "PodLoungeTests",
             dependencies: [
                 "PodLoungeCore",
+                // TheCut's transport types live on the app target. Kits cannot see them.
+                "PodLounge",
                 .product(name: "LilLevelerKit", package: "LilLevelerKit"),
                 .product(name: "PodProducerKit", package: "PodProducerKit"),
             ],

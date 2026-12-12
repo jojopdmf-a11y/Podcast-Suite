@@ -871,24 +871,61 @@ public struct LevelerRootView: View {
         .levelerPanel()
     }
 
+    /// Space in TheRoof. The play icon pauses in place. Standalone keeps Space on its PLAY button.
+    private var loungeSpacebarButton: some View {
+        Button("") {
+            if !session.isPlaying {
+                onPlaybackWillStart?()
+            }
+            session.loungeTransportSpacebar()
+        }
+        .keyboardShortcut(.space, modifiers: [])
+        .disabled(!session.hasFile || session.isBusy)
+        .labelsHidden()
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
     private var transportRow: some View {
         VStack(alignment: .leading, spacing: mode == .lounge ? 6 : 10) {
             HStack(spacing: 12) {
-                Button(session.isPlaying ? "PAUSE" : "PLAY") {
-                    if !session.isPlaying {
-                        onPlaybackWillStart?()
+                if mode == .lounge {
+                    LoungeTransportStrip(
+                        isPlaying: session.isPlaying,
+                        current: session.playheadSeconds,
+                        total: session.durationSeconds,
+                        cyan: LevelerTheme.cyan,
+                        text: LevelerTheme.textPrimary,
+                        field: LevelerTheme.bgBottom,
+                        ink: LevelerTheme.bgBottom,
+                        buttonsEnabled: session.hasFile && !session.isBusy,
+                        onBack: { session.loungeTransportBackToStart() },
+                        onPlayPause: {
+                            if !session.isPlaying {
+                                onPlaybackWillStart?()
+                            }
+                            session.loungeTransportToggle()
+                        },
+                        onStop: { session.loungeTransportStop() }
+                    )
+                    .background { loungeSpacebarButton }
+                } else {
+                    Button(session.isPlaying ? "PAUSE" : "PLAY") {
+                        if !session.isPlaying {
+                            onPlaybackWillStart?()
+                        }
+                        session.togglePlayback()
                     }
-                    session.togglePlayback()
-                }
-                .buttonStyle(LevelerPrimaryButtonStyle())
-                .keyboardShortcut(.space, modifiers: [])
-                .disabled(!session.hasFile || session.isBusy)
-                .help("Spacebar toggles play/pause")
+                    .buttonStyle(LevelerPrimaryButtonStyle())
+                    .keyboardShortcut(.space, modifiers: [])
+                    .disabled(!session.hasFile || session.isBusy)
+                    .help("Spacebar toggles play/pause")
 
-                Text(LevelerSession.formatTime(seconds: session.playheadSeconds))
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(LevelerTheme.cyan)
-                    .frame(minWidth: 62, alignment: .trailing)
+                    Text(LevelerSession.formatTime(seconds: session.playheadSeconds))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(LevelerTheme.cyan)
+                        .frame(minWidth: 62, alignment: .trailing)
+                }
 
                 Slider(
                     value: Binding(
@@ -906,10 +943,12 @@ public struct LevelerRootView: View {
                 .tint(LevelerTheme.cyan)
                 .disabled(session.sourceURL == nil || session.durationSeconds <= 0)
 
-                Text(LevelerSession.formatTime(seconds: session.durationSeconds))
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(LevelerTheme.textSecondary)
-                    .frame(minWidth: 62, alignment: .leading)
+                if mode != .lounge {
+                    Text(LevelerSession.formatTime(seconds: session.durationSeconds))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(LevelerTheme.textSecondary)
+                        .frame(minWidth: 62, alignment: .leading)
+                }
             }
 
             HStack(spacing: 10) {
