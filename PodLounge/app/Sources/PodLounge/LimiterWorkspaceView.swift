@@ -42,7 +42,11 @@ struct LimiterWorkspaceView: View {
                     onControlsChanged: syncControls,
                     onPlaybackWillStart: { session.stopDepotPlayback() },
                     belowOutput: chapterSidecar.isEmpty ? nil : AnyView(chapterCard),
-                    suiteName: ClubPodNaming.product
+                    suiteName: ClubPodNaming.product,
+                    onFinderDrop: { urls in
+                        guard session.navigationLocked == false else { return }
+                        session.importFinderAudio(urls)
+                    }
                 )
             .padding(.horizontal, 8)
             .padding(.bottom, 8)

@@ -94,6 +94,9 @@ final class ProjectSession: ObservableObject {
         fixer.onImportURLs = { [weak self] urls in
             self?.importFixerURLs(urls)
         }
+        fixer.onPlaybackWillStart = { [weak self] in
+            self?.stopDepotPlayback()
+        }
     }
 
     var isDirty: Bool {
@@ -152,6 +155,36 @@ final class ProjectSession: ObservableObject {
 
     func stopDepotPlayback() {
         depotPlayer.stop()
+    }
+
+    /// TheStrip source or stem. The same player as a Valet row, so only one preview runs.
+    func toggleStripperPreview(_ url: URL) {
+        guard !navigationLocked else { return }
+        let key = DepotPreviewPlayer.key(for: url)
+        if depotPlayer.playingAssetID == key {
+            stopDepotPlayback()
+            return
+        }
+        endTrimmerPlayback?()
+        stopLimiterPlayback?()
+        do {
+            try depotPlayer.play(key: key, url: url)
+        } catch {
+            stopDepotPlayback()
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    func isStripperPreviewing(_ url: URL) -> Bool {
+        depotPlayer.playingAssetID == DepotPreviewPlayer.key(for: url)
+    }
+
+    /// TheStrip reports that a split started or finished. Starting one stops preview.
+    func noteStripperRunning(_ running: Bool) {
+        if running {
+            stopDepotPlayback()
+        }
+        stripperRunning = running
     }
 
     /// Opens a card. Ignored while a Limiter export is still writing.
@@ -287,7 +320,7 @@ final class ProjectSession: ObservableObject {
                 return
             }
             let urls = raw.split(separator: ",").map { URL(fileURLWithPath: String($0)) }
-            importFiles(urls)
+            importAudio(urls: urls)
             return
         }
         let panel = NSOpenPanel()
@@ -298,7 +331,7 @@ final class ProjectSession: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.message = "Choose one or more files. A copy of each is stored in the project. The originals are left where they are."
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        importFiles(panel.urls)
+        importAudio(urls: panel.urls)
     }
 
     /// Asks for a new display name. The audio file on disk is not renamed or rewritten.
@@ -522,11 +555,12 @@ final class ProjectSession: ObservableObject {
             if let staging = model.activeStagingURL {
                 package.removeOwnedStripperStaging(staging)
             }
-            model.activeStagingURL = nil
-            model.namingVisible = false
-            model.namingRows = []
-            model.namingMessage = nil
-            model.revealURLs = outcome.assets.compactMap { try? package.resolvedURL(for: $0) }
+        model.activeStagingURL = nil
+        model.namingVisible = false
+        model.namingRows = []
+        model.namingMessage = nil
+        stopDepotPlayback()
+        model.revealURLs = outcome.assets.compactMap { try? package.resolvedURL(for: $0) }
             adopt(package, keepWorkspace: true)
             if let warning = outcome.outsideCopyWarning {
                 alertMessage = warning
@@ -537,6 +571,7 @@ final class ProjectSession: ObservableObject {
     }
 
     func discardStripperNaming(_ model: StripperLoungeModel) {
+        stopDepotPlayback()
         if let package, let staging = model.activeStagingURL {
             package.removeOwnedStripperStaging(staging)
         }
@@ -674,29 +709,83 @@ final class ProjectSession: ObservableObject {
         }
     }
 
+    /// Copies audio into the depot. The Import Audio picker and a Finder drop on
+    /// TheValet both call this. Non-audio URLs are skipped. The last file copied
+    /// stays selected. One bad file does not stop the rest.
+    @discardableResult
+    func importAudio(urls: [URL]) -> [DepotAsset] {
+        guard !navigationLocked else { return [] }
+        guard package != nil else {
+            alertMessage = "Create or open a project before importing audio."
+            return []
+        }
+        let audio = DepotAudioFiles.audioURLs(in: urls)
+        if audio.isEmpty {
+            if urls.isEmpty == false {
+                alertMessage = "Those files are not audio. Nothing was added to TheValet."
+            }
+            return []
+        }
+        return importFiles(audio)
+    }
+
+    /// Finder drop onto TheCut or TheRoof. New audio uses `importAudio(urls:)`.
+    /// A file already in the project is selected instead of copied again, then
+    /// the room loads that selection.
+    @discardableResult
+    func importFinderAudio(_ urls: [URL]) -> [DepotAsset] {
+        guard !navigationLocked else { return [] }
+        guard let package else {
+            alertMessage = "Create or open a project before importing audio."
+            return []
+        }
+        let audio = DepotAudioFiles.audioURLs(in: urls)
+        if audio.isEmpty {
+            if urls.isEmpty == false {
+                alertMessage = "Those files are not audio. Nothing was added to TheValet."
+            }
+            return []
+        }
+        var result: [DepotAsset] = []
+        for url in audio {
+            if let asset = depotAsset(matching: url, in: package) {
+                result.append(asset)
+                continue
+            }
+            result.append(contentsOf: importAudio(urls: [url]))
+        }
+        if let last = result.last {
+            selectedAssetID = last.id
+            package.manifest.selectedAssetID = last.id
+        }
+        return result
+    }
+
     /// Imports each chosen file in turn. One bad file does not stop the rest;
     /// any failures are listed by file name afterwards.
-    private func importFiles(_ urls: [URL]) {
-        guard let package else { return }
+    @discardableResult
+    private func importFiles(_ urls: [URL]) -> [DepotAsset] {
+        guard let package else { return [] }
         applyMetadata(to: package)
         try? writeSideFiles(to: package)
         var failures: [String] = []
-        var importedAny = false
+        var imported: [DepotAsset] = []
         for url in urls {
             do {
-                _ = try package.importMedia(from: url, kind: .original, producedBy: nil, select: true)
-                importedAny = true
+                let asset = try package.importMedia(from: url, kind: .original, producedBy: nil, select: true)
+                imported.append(asset)
             } catch {
                 failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
             }
         }
-        if importedAny {
+        if imported.isEmpty == false {
             adopt(package, keepWorkspace: true)
         }
         if !failures.isEmpty {
             let header = failures.count == 1 ? "1 file could not be imported:" : "\(failures.count) files could not be imported:"
             alertMessage = ([header] + failures).joined(separator: "\n")
         }
+        return imported
     }
 
     private func report(_ error: Error) {
@@ -752,7 +841,9 @@ final class ProjectSession: ObservableObject {
         markClean()
         if rootChanged {
             stopDepotPlayback()
-        } else if let playing = depotPlayer.playingAssetID, assets.contains(where: { $0.id == playing }) == false {
+        } else if let playing = depotPlayer.playingAssetID,
+                  DepotPreviewPlayer.isAssetKey(playing),
+                  assets.contains(where: { $0.id == playing }) == false {
             stopDepotPlayback()
         }
     }

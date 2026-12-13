@@ -34,6 +34,7 @@ struct TrimmerWorkspaceView: View {
     @State private var showNotes = false
     @State private var exportSheetConfirming = false
     @State private var exportDraft = TrimmerExportDraft(scope: .fullMix, field: "", customized: false)
+    @State private var finderDropHover = false
 
     private static let trackHeaderWidth: CGFloat = 112
 
@@ -50,6 +51,22 @@ struct TrimmerWorkspaceView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(LoungeTheme.background)
+        .overlay {
+            FinderAudioDropCatcher(
+                enabled: session.navigationLocked == false,
+                onHover: { finderDropHover = $0 },
+                onDrop: { urls in
+                    importFinderAudioOntoTimeline(urls)
+                    return true
+                }
+            )
+            .allowsHitTesting(false)
+        }
+        .overlay {
+            if finderDropHover {
+                FinderDropHighlight(identifier: "thecut.dropHighlight")
+            }
+        }
         .sheet(isPresented: $showExportSheet) {
             exportSheet
         }
@@ -186,6 +203,11 @@ struct TrimmerWorkspaceView: View {
             Button("Add Marker") { addMarker() }
                 .buttonStyle(LoungeButtonStyle())
                 .disabled(session.trimmerExporting)
+            Button("Add Selected") { addSelectedFromValet() }
+                .buttonStyle(LoungeButtonStyle())
+                .disabled(canAddSelected == false)
+                .accessibilityIdentifier("thecut.addSelected")
+                .help("Add the file selected in TheValet onto the first empty lane.")
             Spacer(minLength: 8)
             Button { zoom(by: 1 / TrimmerViewport.zoomFactor) } label: { Image(systemName: "minus") }
                 .buttonStyle(LoungeButtonStyle())
@@ -1223,6 +1245,33 @@ struct TrimmerWorkspaceView: View {
         commit("Rename Marker") { $0 = $0.renamingMarker(id: id, title: title) }
         markerNameFocused = false
         editingMarkerID = nil
+    }
+
+    private var canAddSelected: Bool {
+        guard session.package != nil, session.navigationLocked == false else { return false }
+        guard let id = session.selectedAssetID,
+              let asset = session.assets.first(where: { $0.id == id })
+        else { return false }
+        return CutAddSelected.isEnabled(relativePath: asset.relativePath)
+    }
+
+    /// Same lane a drop on the first empty lane would use, at the start of that lane.
+    private func addSelectedFromValet() {
+        guard let id = session.selectedAssetID else { return }
+        placeAssetFromValet(id)
+    }
+
+    private func placeAssetFromValet(_ assetID: String) {
+        let clips = shown.clips.map { (track: $0.track, end: $0.end) }
+        let spot = CutAddSelected.placement(clips: clips)
+        place(assetID: assetID, on: spot.track, at: spot.time)
+    }
+
+    private func importFinderAudioOntoTimeline(_ urls: [URL]) {
+        let imported = session.importFinderAudio(urls)
+        for asset in imported {
+            placeAssetFromValet(asset.id)
+        }
     }
 
     private func place(assetID: String, on track: TrimmerTrackID, at time: Double) {

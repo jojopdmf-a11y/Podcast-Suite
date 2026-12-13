@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DepotSidebar: View {
     @EnvironmentObject private var session: ProjectSession
+    @State private var finderDropHover = false
 
     var body: some View {
         GeometryReader { geo in
@@ -69,6 +70,22 @@ struct DepotSidebar: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .background(LoungeTheme.backgroundRaised)
+        .overlay {
+            FinderAudioDropCatcher(
+                enabled: session.navigationLocked == false,
+                onHover: { finderDropHover = $0 },
+                onDrop: { urls in
+                    session.importAudio(urls: urls)
+                    return true
+                }
+            )
+            .allowsHitTesting(false)
+        }
+        .overlay {
+            if finderDropHover {
+                FinderDropHighlight(identifier: "valet.dropHighlight")
+            }
+        }
     }
 
     private var columnHeader: some View {
