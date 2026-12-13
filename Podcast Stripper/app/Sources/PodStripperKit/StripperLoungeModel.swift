@@ -63,6 +63,12 @@ public final class StripperLoungeModel: ObservableObject {
     public var onAddToDepot: (() -> Void)?
     public var onDiscardNaming: (() -> Void)?
     public var onRunningChange: ((Bool) -> Void)?
+    /// Lounge preview. Nil in the standalone app, so no play button is drawn there.
+    public var previewToggle: ((URL) -> Void)?
+    public var isPreviewing: ((URL) -> Bool)?
+    public var stopPreview: (() -> Void)?
+    /// Bumped when the shared previewer changes, so the play buttons redraw.
+    @Published public var previewEpoch = 0
     /// Lounge room bar opens the same Mac and Settings sheets as the standalone header.
     @Published public var macNeedsRequest = 0
     @Published public var settingsRequest = 0
@@ -75,6 +81,11 @@ public final class StripperLoungeModel: ObservableObject {
     /// The Lounge always saves into TheValet, so it does not show a folder picker.
     public static func showsChooseButton(inLounge: Bool) -> Bool {
         inLounge == false
+    }
+
+    /// Play buttons exist only in the Lounge, and only when a previewer was supplied.
+    public static func showsPreviewButton(chrome: StripperChrome, previewToggleIsSet: Bool) -> Bool {
+        chrome == .lounge && previewToggleIsSet
     }
 
     public var saveToLabel: String {

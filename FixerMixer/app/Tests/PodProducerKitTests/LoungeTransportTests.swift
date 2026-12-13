@@ -32,6 +32,28 @@ import Testing
     #expect(session.status != "Playing…")
 }
 
+@Test @MainActor func loungePlayAsksToStopDepotPreviewAndPauseDoesNot() {
+    let session = MixerSession()
+    var starts = 0
+    session.onLoungePlaybackWillStart = { starts += 1 }
+    session.loungeTransportToggle()
+    #expect(starts == 1)
+    #expect(session.isPlaying == false)
+
+    session.isPlaying = true
+    session.loungeTransportToggle()
+    #expect(starts == 1)
+    #expect(session.isPlaying == false)
+}
+
+@Test @MainActor func loungeModelForwardsPlaybackWillStart() {
+    let model = ProducerLoungeModel()
+    var starts = 0
+    model.onPlaybackWillStart = { starts += 1 }
+    model.session.loungeTransportToggle()
+    #expect(starts == 1)
+}
+
 @Test func playRecordsTheStartAndPauseKeepsThePlayhead() {
     var model = LoungeTransportModel()
     model.seek(to: 12)

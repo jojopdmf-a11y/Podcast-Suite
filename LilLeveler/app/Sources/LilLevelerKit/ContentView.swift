@@ -48,8 +48,11 @@ public struct LevelerRootView: View {
     var belowOutput: AnyView?
     /// Lounge passes PodParlor. Omitted, the About line stays Part of ClubPod.
     var suiteName: String?
+    /// Lounge only. A Finder drop imports into TheValet, then this room loads the selection.
+    var onFinderDrop: (([URL]) -> Void)?
 
     @State private var isDropTargeted = false
+    @State private var finderDropHover = false
     @State private var showAbout = false
     @State private var showNotices = false
     @State private var standaloneResultName = ""
@@ -74,7 +77,8 @@ public struct LevelerRootView: View {
         onControlsChanged: (() -> Void)? = nil,
         onPlaybackWillStart: (() -> Void)? = nil,
         belowOutput: AnyView? = nil,
-        suiteName: String? = nil
+        suiteName: String? = nil,
+        onFinderDrop: (([URL]) -> Void)? = nil
     ) {
         self.session = session
         self.mode = mode
@@ -86,6 +90,7 @@ public struct LevelerRootView: View {
         self.onPlaybackWillStart = onPlaybackWillStart
         self.belowOutput = belowOutput
         self.suiteName = suiteName
+        self.onFinderDrop = onFinderDrop
     }
 
     public var body: some View {
@@ -148,6 +153,37 @@ public struct LevelerRootView: View {
         .onChange(of: session.loungeAboutRequest) { _, value in
             guard value > 0 else { return }
             showAbout = true
+        }
+        .overlay {
+            if LevelerFinderDropPolicy.isActive(mode: mode, hasHandler: onFinderDrop != nil) {
+                LevelerFinderDropCatcher(
+                    enabled: session.isBusy == false,
+                    onHover: { finderDropHover = $0 },
+                    onDrop: { urls in
+                        onFinderDrop?(urls)
+                        return true
+                    }
+                )
+                .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if finderDropHover {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(LevelerTheme.cyan.opacity(0.14))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(LevelerTheme.cyan, lineWidth: 3)
+                    )
+                    .overlay {
+                        Text("Drop to add")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(LevelerTheme.cyan)
+                    }
+                    .padding(8)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("roof.dropHighlight")
+            }
         }
     }
 

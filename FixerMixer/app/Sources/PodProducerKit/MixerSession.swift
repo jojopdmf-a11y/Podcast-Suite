@@ -506,6 +506,8 @@ final class MixerSession: ObservableObject {
     var onWorkingTakesWritten: (([URL]) -> Void)?
     var onBounceFinished: ((URL) -> Void)?
     var onParametersSynced: (() -> Void)?
+    /// Lounge timeline play is about to start. Standalone play does not call this.
+    var onLoungePlaybackWillStart: (() -> Void)?
     private var assetIDsByPath: [String: String] = [:]
     /// Strip labels supplied with a depot import. Cleared when the import finishes.
     private var stripNamesByPath: [String: String] = [:]
@@ -1743,6 +1745,7 @@ final class MixerSession: ObservableObject {
         }
         let origin = max(0, playheadFrame)
         syncParamsToEngine()
+        onLoungePlaybackWillStart?()
         do {
             try engine.start(fromBeginning: false)
             var model = LoungeTransportModel(playhead: Double(origin), isPlaying: false, playStartTime: Double(loungePlayStartFrame))

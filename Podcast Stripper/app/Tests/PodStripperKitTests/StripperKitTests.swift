@@ -3,6 +3,17 @@ import Foundation
 import Testing
 @testable import PodStripperKit
 
+@Test @MainActor func loungePreviewButtonsStayOffUntilAPreviewerIsSupplied() {
+    #expect(StripperLoungeModel.showsPreviewButton(chrome: .standalone, previewToggleIsSet: false) == false)
+    #expect(StripperLoungeModel.showsPreviewButton(chrome: .standalone, previewToggleIsSet: true) == false)
+    #expect(StripperLoungeModel.showsPreviewButton(chrome: .lounge, previewToggleIsSet: false) == false)
+    #expect(StripperLoungeModel.showsPreviewButton(chrome: .lounge, previewToggleIsSet: true))
+    let model = StripperLoungeModel(chrome: .standalone)
+    #expect(model.previewToggle == nil)
+    #expect(model.isPreviewing == nil)
+    #expect(model.stopPreview == nil)
+}
+
 @Test @MainActor func loungeHidesTheOutputFolderPicker() {
     #expect(StripperLoungeModel.showsChooseButton(inLounge: false))
     #expect(StripperLoungeModel.showsChooseButton(inLounge: true) == false)

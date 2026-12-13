@@ -43,6 +43,12 @@ struct StripperWorkspaceView: View {
         .onChange(of: session.package?.rootURL) { _, _ in
             refreshInput()
         }
+        .onReceive(session.depotPlayer.$playingAssetID) { _ in
+            model.previewEpoch += 1
+        }
+        .onDisappear {
+            model.stopPreview?()
+        }
         .sheet(isPresented: $showNotes) {
             ProjectNotesSheet()
         }
@@ -78,7 +84,16 @@ struct StripperWorkspaceView: View {
             session.discardStripperNaming(model)
         }
         model.onRunningChange = { running in
-            session.stripperRunning = running
+            session.noteStripperRunning(running)
+        }
+        model.previewToggle = { url in
+            session.toggleStripperPreview(url)
+        }
+        model.isPreviewing = { url in
+            session.isStripperPreviewing(url)
+        }
+        model.stopPreview = {
+            session.stopDepotPlayback()
         }
     }
 

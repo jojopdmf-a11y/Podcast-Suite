@@ -80,6 +80,16 @@ public struct StripperRootView: View {
                 model.onRunningChange?(running)
             }
         }
+        .onChange(of: model.namingVisible) { _, visible in
+            if lounge, visible == false {
+                model.stopPreview?()
+            }
+        }
+        .onDisappear {
+            if lounge {
+                model.stopPreview?()
+            }
+        }
         .onChange(of: runner.finishedToken) { _, _ in
             guard lounge, let result = runner.result else { return }
             model.onSplitFinished?(
@@ -176,16 +186,23 @@ public struct StripperRootView: View {
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundStyle(StripperTheme.textSecondary)
                     } else {
-                        Text(model.inputTitle.uppercased())
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
-                            .tracking(0.6)
-                            .foregroundStyle(StripperTheme.textPrimary)
-                            .lineLimit(1)
-                            .accessibilityIdentifier("stripper.input")
-                        Text(model.inputDetail.isEmpty ? "File selected in TheValet" : model.inputDetail)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(StripperTheme.textSecondary)
-                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            if showsStripperPreview, let url = model.inputURL {
+                                stripperPreviewButton(url: url, identifier: "stripper.preview.source")
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(model.inputTitle.uppercased())
+                                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                                    .tracking(0.6)
+                                    .foregroundStyle(StripperTheme.textPrimary)
+                                    .lineLimit(1)
+                                    .accessibilityIdentifier("stripper.input")
+                                Text(model.inputDetail.isEmpty ? "File selected in TheValet" : model.inputDetail)
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(StripperTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                        }
                     }
                 } else if let inputFile {
                     Text(inputFile.lastPathComponent.uppercased())
@@ -580,6 +597,12 @@ public struct StripperRootView: View {
                 .foregroundStyle(StripperTheme.cyan)
             ForEach(model.namingRows.indices, id: \.self) { index in
                 HStack(spacing: 8) {
+                    if showsStripperPreview {
+                        stripperPreviewButton(
+                            url: model.namingRows[index].sourceURL,
+                            identifier: "stripper.preview.\(index)"
+                        )
+                    }
                     Text(model.namingRows[index].roleLabel.uppercased())
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundStyle(StripperTheme.cyanDim)
@@ -614,6 +637,30 @@ public struct StripperRootView: View {
         .stripperPanel(glow: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("stripper.naming")
+    }
+
+    private var showsStripperPreview: Bool {
+        StripperLoungeModel.showsPreviewButton(chrome: model.chrome, previewToggleIsSet: model.previewToggle != nil)
+    }
+
+    private func stripperPreviewButton(url: URL, identifier: String) -> some View {
+        let playing = model.previewEpoch >= 0 && (model.isPreviewing?(url) ?? false)
+        return Button {
+            model.previewToggle?(url)
+        } label: {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(StripperTheme.cyan)
+                .frame(width: 22, height: 22)
+                .background(
+                    Circle().fill(StripperTheme.cyan.opacity(playing ? 0.22 : 0.08))
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(runner.isRunning)
+        .help(playing ? "Pause" : "Play this file")
+        .accessibilityLabel(playing ? "Pause" : "Play")
+        .accessibilityIdentifier(identifier)
     }
 
     private func namingBinding(_ index: Int) -> Binding<String> {
@@ -702,6 +749,7 @@ public struct StripperRootView: View {
             model.activeStagingURL = dest
             model.namingVisible = false
             model.namingRows = []
+            model.stopPreview?()
             runner.split(
                 input: activeInput,
                 outputDir: dest,

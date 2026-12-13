@@ -44,6 +44,7 @@ let package = Package(
                 "PodLounge",
                 .product(name: "LilLevelerKit", package: "LilLevelerKit"),
                 .product(name: "PodProducerKit", package: "PodProducerKit"),
+                .product(name: "PodStripperKit", package: "PodStripperKit"),
             ],
             path: "Tests/PodLoungeTests"
         ),

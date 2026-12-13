@@ -260,6 +260,8 @@ public final class ProducerLoungeModel: ObservableObject {
     public var onParametersSynced: (() -> Void)?
     public var onAddSelected: (() -> Void)?
     public var onImportURLs: (([URL]) -> Void)?
+    /// Lounge play is about to start, so TheValet preview can stop first.
+    public var onPlaybackWillStart: (() -> Void)?
     public var onStructureChanged: (() -> Void)? {
         get { session.onStructureChanged }
         set { session.onStructureChanged = newValue }
@@ -304,6 +306,9 @@ public final class ProducerLoungeModel: ObservableObject {
         }
         session.onParametersSynced = { [weak self] in
             self?.onParametersSynced?()
+        }
+        session.onLoungePlaybackWillStart = { [weak self] in
+            self?.onPlaybackWillStart?()
         }
         watchStatus()
     }
