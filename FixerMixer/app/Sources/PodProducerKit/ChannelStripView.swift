@@ -895,6 +895,7 @@ struct ChannelStripView: View {
     var onReorderTargeted: ((Bool) -> Void)? = nil
     /// Lounge tightens the gaps so a full window shows the pan. Standalone leaves this off.
     var compactVertical: Bool = false
+    @Environment(\.kitLounge) private var kitLounge
 
     /// 15% narrower than the original 156pt desk.
     static let stripWidth: CGFloat = 133
@@ -1093,7 +1094,7 @@ struct ChannelStripView: View {
             )
 
             if canRemove {
-                Button("REMOVE") { confirmRemove = true }
+                Button(LoungeFace.buttonTitle("REMOVE", lounge: kitLounge)) { confirmRemove = true }
                     .buttonStyle(.plain)
                     .font(.system(size: 8, weight: .bold, design: .rounded))
                     .foregroundStyle(MixerTheme.danger)
@@ -1450,6 +1451,7 @@ struct TimelineWaveformView: View {
 
     @State private var zoom: Double = 1
     @State private var start: Double = 0
+    @Environment(\.kitLounge) private var kitLounge
     @State private var dragKind: WaveDragKind?
     @State private var dragStart: Double?
     @State private var dragCurrent: Double?
@@ -1495,12 +1497,12 @@ struct TimelineWaveformView: View {
                     .buttonStyle(WaveformTransportButtonStyle())
                     .disabled(zoom >= 15.9)
                     .help("Zoom in")
-                Button("RESET") { zoom = 1; start = 0 }
+                Button(LoungeFace.buttonTitle("RESET", lounge: kitLounge)) { zoom = 1; start = 0 }
                     .buttonStyle(WaveformTransportButtonStyle())
                     .disabled(zoom <= 1.01)
                     .help("Show the whole file")
                 if let onShowAllTracks {
-                    Button("ALL TRACKS") { onShowAllTracks() }
+                    Button(LoungeFace.buttonTitle("ALL TRACKS", lounge: kitLounge)) { onShowAllTracks() }
                         .buttonStyle(WaveformTransportButtonStyle())
                         .help("Stack every strip’s waveform in one box. Extra lanes scroll; Mixer stays on screen. Click a lane to zoom in.")
                 }
@@ -1714,6 +1716,7 @@ struct OverviewWaveformView: View {
     var onShowOne: () -> Void
     /// Lounge fills the height it is given and scrolls extra lanes. Standalone leaves this off.
     var locksToParent: Bool = false
+    @Environment(\.kitLounge) private var kitLounge
 
     @State private var draggingLane: Int?
     @State private var didSeek = false
@@ -1744,15 +1747,17 @@ struct OverviewWaveformView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 4)
-                Button("ONE TRACK") { onShowOne() }
+                Button(LoungeFace.buttonTitle("ONE TRACK", lounge: kitLounge)) { onShowOne() }
                     .buttonStyle(WaveformTransportButtonStyle())
                     .help("Back to one channel’s waveform")
             }
-            Text("Click a lane to zoom in · drag to seek · extra tracks scroll in this box")
-                .font(.system(size: 9, weight: .medium, design: .rounded))
-                .foregroundStyle(MixerTheme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            if kitLounge == false {
+                Text("Click a lane to zoom in · drag to seek · extra tracks scroll in this box")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .foregroundStyle(MixerTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
 
             if locksToParent {
                 GeometryReader { geo in

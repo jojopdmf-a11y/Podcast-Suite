@@ -296,11 +296,12 @@ enum DeckColumnMetrics {
 
 struct DeckHideDSPButton: View {
     var action: () -> Void
+    @Environment(\.kitLounge) private var kitLounge
 
     var body: some View {
         Button(action: action) {
-            Text("HIDE DSP")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+            Text(LoungeFace.buttonTitle("HIDE DSP", lounge: kitLounge))
+                .font(.system(size: kitLounge ? LoungeFace.buttonFontSize : 11, weight: kitLounge ? .semibold : .bold, design: kitLounge ? .default : .rounded))
                 .lineLimit(1)
         }
         .buttonStyle(MixerGhostButtonStyle(compact: true))
@@ -369,7 +370,7 @@ struct DeckLoungeHeader: View {
                 onPlayPause: onTogglePlay,
                 onStop: onStop
             )
-            Button("STANDBY", action: onStandby)
+            Button(LoungeFace.buttonTitle("STANDBY"), action: onStandby)
                 .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
                 .font(.system(size: 11, weight: .bold, design: .rounded))
                 .lineLimit(1)
@@ -377,7 +378,7 @@ struct DeckLoungeHeader: View {
                 .disabled(session.isBouncing || session.isRecording)
                 .help("Live input meters on armed strips — does not write takes. Record starts tape. Monitor mics on your interface.")
             if session.isRecording {
-                Button("STOP REC", action: onRecord)
+                Button(LoungeFace.buttonTitle("STOP REC"), action: onRecord)
                     .buttonStyle(MixerRecordButtonStyle())
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .lineLimit(1)
@@ -449,8 +450,8 @@ struct DeckLoungeHeader: View {
                 action: onRemoveTrack
             )
             Button(action: onToggleReorder) {
-                Text("REORDER")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                Text(LoungeFace.buttonTitle("REORDER"))
+                    .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
                     .lineLimit(1)
             }
             .buttonStyle(MixerGhostButtonStyle(engaged: reorderStrips, compact: compact))
@@ -520,8 +521,8 @@ struct DeckLoungeHeader: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+            Text(LoungeFace.buttonTitle(title))
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
                 .lineLimit(1)
         }
         .buttonStyle(MixerGhostButtonStyle(compact: compact))

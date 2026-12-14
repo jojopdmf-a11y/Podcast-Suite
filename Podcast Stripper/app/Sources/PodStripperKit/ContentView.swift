@@ -67,6 +67,7 @@ public struct StripperRootView: View {
             }
             .padding(lounge ? 10 : 24)
         }
+        .environment(\.kitLounge, lounge)
         .preferredColorScheme(.dark)
         .onAppear {
             runner.refreshSetup()
@@ -114,9 +115,11 @@ public struct StripperRootView: View {
             SettingsView {
                 runner.refreshSetup()
             }
+            .environment(\.kitLounge, lounge)
         }
         .sheet(isPresented: $showAbout) {
             AboutStripperView(suiteName: model.suiteName)
+                .environment(\.kitLounge, lounge)
         }
         .onReceive(NotificationCenter.default.publisher(for: .showStripperAbout)) { _ in
             showAbout = true
@@ -131,6 +134,7 @@ public struct StripperRootView: View {
         }
         .sheet(isPresented: $showMacNeeds) {
             MacNeedsView(inputFile: inputFile)
+                .environment(\.kitLounge, lounge)
         }
     }
 
@@ -182,9 +186,6 @@ public struct StripperRootView: View {
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                             .tracking(1.2)
                             .foregroundStyle(StripperTheme.textPrimary)
-                        Text("Drop or choose a file to import it. Splitting starts only from the button.")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
-                            .foregroundStyle(StripperTheme.textSecondary)
                     } else {
                         HStack(spacing: 8) {
                             if showsStripperPreview, let url = model.inputURL {
@@ -342,7 +343,7 @@ public struct StripperRootView: View {
                         .accessibilityIdentifier("stripper.useDepot")
                 }
                 if StripperLoungeModel.showsChooseButton(inLounge: lounge) {
-                    Button("CHOOSE…") { pickOutput() }
+                    Button(LoungeFace.buttonTitle("CHOOSE…", lounge: lounge)) { pickOutput() }
                         .buttonStyle(StripperGhostButtonStyle())
                         .disabled(model.sourceLocked || runner.isRunning)
                         .accessibilityIdentifier("stripper.choose")
@@ -353,10 +354,10 @@ public struct StripperRootView: View {
                 Button {
                     startSplit()
                 } label: {
-                    Text(splitButtonTitle)
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .tracking(1.1)
-                        .frame(minWidth: 180)
+                    Text(LoungeFace.buttonTitle(splitButtonTitle, lounge: lounge))
+                        .font(.system(size: lounge ? LoungeFace.buttonFontSize : 13, weight: lounge ? .semibold : .bold, design: lounge ? .default : .rounded))
+                        .tracking(lounge ? 0 : 1.1)
+                        .frame(minWidth: lounge ? nil : 180)
                 }
                 .buttonStyle(StripperPrimaryButtonStyle())
                 .disabled(activeInput == nil || runner.isRunning || runner.isPreparingEngine || model.sourceLocked || (lounge && model.namingVisible))
@@ -364,7 +365,7 @@ public struct StripperRootView: View {
                 .accessibilityIdentifier("stripper.split")
 
                 if runner.isRunning {
-                    Button("CANCEL") { runner.cancel() }
+                    Button(LoungeFace.buttonTitle("CANCEL", lounge: lounge)) { runner.cancel() }
                         .buttonStyle(StripperGhostButtonStyle())
                         .accessibilityIdentifier("stripper.cancel")
                 }
@@ -376,24 +377,32 @@ public struct StripperRootView: View {
 
     private var statusPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(StripperTheme.cyanFaint)
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [StripperTheme.cyan, StripperTheme.lime.opacity(0.85)],
-                                startPoint: .leading,
-                                endPoint: .trailing
+            if lounge {
+                LoungeThinBar(
+                    fraction: progressValue,
+                    percent: "\(Int((progressValue * 100).rounded()))%",
+                    label: StripperTheme.lime
+                )
+            } else {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(StripperTheme.cyanFaint)
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [StripperTheme.cyan, StripperTheme.lime.opacity(0.85)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
                             )
-                        )
-                        .frame(width: max(8, geo.size.width * CGFloat(progressValue)))
-                        .shadow(color: StripperTheme.cyan.opacity(0.55), radius: 6)
-                        .animation(.linear(duration: 1.0), value: progressValue)
+                            .frame(width: max(8, geo.size.width * CGFloat(progressValue)))
+                            .shadow(color: StripperTheme.cyan.opacity(0.55), radius: 6)
+                            .animation(.linear(duration: 1.0), value: progressValue)
+                    }
                 }
+                .frame(height: 8)
             }
-            .frame(height: 8)
 
             HStack(alignment: .firstTextBaseline) {
                 Text(runner.message.uppercased())
@@ -488,7 +497,7 @@ public struct StripperRootView: View {
                     .tracking(0.8)
                     .foregroundStyle(StripperTheme.danger)
                 Spacer()
-                Button("COPY ERROR") {
+                Button(LoungeFace.buttonTitle("COPY ERROR", lounge: lounge)) {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(error, forType: .string)
                 }
@@ -518,7 +527,7 @@ public struct StripperRootView: View {
     @ViewBuilder
     private func finderButton(for result: EngineResult) -> some View {
         if lounge {
-            Button("SHOW IN FINDER") {
+            Button(LoungeFace.buttonTitle("SHOW IN FINDER")) {
                 if let reveal = model.onShowInFinder {
                     reveal()
                 } else {
@@ -829,14 +838,30 @@ private struct WaveformBackdrop: View {
 
 struct StripperPrimaryButtonStyle: ButtonStyle {
     var compact: Bool = false
+    var lounge: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, compact ? 12 : 18)
-            .padding(.vertical, compact ? 8 : 11)
+        StripperPrimaryFace(configuration: configuration, compact: compact, forcedLounge: lounge)
+    }
+}
+
+private struct StripperPrimaryFace: View {
+    let configuration: ButtonStyleConfiguration
+    let compact: Bool
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let radius: CGFloat = lounge ? LoungeFace.buttonCornerRadius : 10
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : (compact ? 12 : 18))
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : (compact ? 8 : 11))
             .foregroundStyle(StripperTheme.bgBottom)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: configuration.isPressed
@@ -848,26 +873,55 @@ struct StripperPrimaryButtonStyle: ButtonStyle {
                     )
                     .shadow(color: StripperTheme.cyan.opacity(configuration.isPressed ? 0.2 : 0.55), radius: configuration.isPressed ? 4 : 10)
             )
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+                .scaleEffect(configuration.isPressed ? 0.98 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 }
 
 struct StripperGhostButtonStyle: ButtonStyle {
+    var lounge: Bool = false
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+        StripperGhostFace(configuration: configuration, forcedLounge: lounge)
+    }
+}
+
+private struct StripperGhostFace: View {
+    let configuration: ButtonStyleConfiguration
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let radius: CGFloat = lounge ? LoungeFace.buttonCornerRadius : 10
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : 12)
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : 8)
             .foregroundStyle(configuration.isPressed ? StripperTheme.lime : StripperTheme.cyan)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .fill(StripperTheme.panelRaised)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .stroke(StripperTheme.cyan.opacity(0.45), lineWidth: 1)
             )
-            .shadow(color: StripperTheme.cyan.opacity(0.15), radius: 4)
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face.shadow(color: StripperTheme.cyan.opacity(0.15), radius: 4)
+        }
     }
 }
 
@@ -876,6 +930,7 @@ struct StripperGhostButtonStyle: ButtonStyle {
 struct SettingsView: View {
     var onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.kitLounge) private var kitLounge
     @State private var token = ""
     @State private var status = ""
     @State private var tokenAlreadySaved = false
@@ -937,7 +992,7 @@ struct SettingsView: View {
                         .foregroundStyle(StripperTheme.lime)
                 }
                 HStack {
-                    Button("SAVE TOKEN") {
+                    Button(LoungeFace.buttonTitle("SAVE TOKEN", lounge: kitLounge)) {
                         do {
                             try HuggingFaceKeychain.save(token)
                             token = ""
@@ -950,7 +1005,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(StripperPrimaryButtonStyle(compact: true))
                     .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Button("REMOVE") {
+                    Button(LoungeFace.buttonTitle("REMOVE", lounge: kitLounge)) {
                         HuggingFaceKeychain.clear()
                         tokenAlreadySaved = false
                         status = "Removed."
@@ -958,7 +1013,7 @@ struct SettingsView: View {
                     }
                     .buttonStyle(StripperGhostButtonStyle())
                     Spacer()
-                    Button("DONE") { dismiss() }
+                    Button(LoungeFace.buttonTitle("DONE", lounge: kitLounge)) { dismiss() }
                         .buttonStyle(StripperPrimaryButtonStyle(compact: true))
                         .keyboardShortcut(.defaultAction)
                 }

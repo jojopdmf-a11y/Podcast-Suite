@@ -24,31 +24,75 @@ enum MixerTheme {
 
 extension View {
     func mixerPanel(cornerRadius: CGFloat = 12, glow: Bool = false) -> some View {
-        self
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(MixerTheme.panel)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(MixerTheme.cyan.opacity(glow ? 0.9 : 0.35), lineWidth: 1.1)
-                    .shadow(color: glow ? MixerTheme.cyan.opacity(0.4) : .clear, radius: glow ? 8 : 0)
-            )
+        modifier(MixerPanelModifier(cornerRadius: cornerRadius, glow: glow))
+    }
+}
+
+private struct MixerPanelModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var glow: Bool
+    @Environment(\.kitLounge) private var lounge
+
+    func body(content: Content) -> some View {
+        if lounge {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: LoungeFace.panelCornerRadius, style: .continuous)
+                        .fill(LoungeFace.panelFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: LoungeFace.panelCornerRadius, style: .continuous)
+                        .stroke(LoungeFace.panelStroke, lineWidth: 1)
+                )
+        } else {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(MixerTheme.panel)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(MixerTheme.cyan.opacity(glow ? 0.9 : 0.35), lineWidth: 1.1)
+                        .shadow(color: glow ? MixerTheme.cyan.opacity(0.4) : .clear, radius: glow ? 8 : 0)
+                )
+        }
     }
 }
 
 struct MixerPrimaryButtonStyle: ButtonStyle {
     var compact: Bool = false
+    var lounge: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, compact ? 10 : 16)
-            .padding(.vertical, compact ? 7 : 10)
+        MixerPrimaryFace(configuration: configuration, compact: compact, forcedLounge: lounge)
+    }
+}
+
+private struct MixerPrimaryFace: View {
+    let configuration: ButtonStyleConfiguration
+    let compact: Bool
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : (compact ? 10 : 16))
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : (compact ? 7 : 10))
             .foregroundStyle(MixerTheme.bgBottom)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .fill(configuration.isPressed ? MixerTheme.lime : MixerTheme.cyan)
                     .shadow(color: MixerTheme.cyan.opacity(0.45), radius: configuration.isPressed ? 3 : 8)
             )
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+        }
     }
 }
 
@@ -56,54 +100,120 @@ struct MixerGhostButtonStyle: ButtonStyle {
     var engaged: Bool = false
     /// Shorter face for a button that has to sit in a short panel header.
     var compact: Bool = false
+    var lounge: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, compact ? 8 : 10)
-            .padding(.vertical, compact ? 3 : 7)
+        MixerGhostFace(configuration: configuration, engaged: engaged, compact: compact, forcedLounge: lounge)
+    }
+}
+
+private struct MixerGhostFace: View {
+    let configuration: ButtonStyleConfiguration
+    let engaged: Bool
+    let compact: Bool
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : (compact ? 8 : 10))
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : (compact ? 3 : 7))
             .foregroundStyle((engaged || configuration.isPressed) ? MixerTheme.lime : MixerTheme.cyan)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .fill(engaged ? MixerTheme.cyan.opacity(0.22) : MixerTheme.panelRaised)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .stroke(
                         engaged ? MixerTheme.lime.opacity(0.9) : MixerTheme.cyan.opacity(0.45),
                         lineWidth: engaged ? 1.4 : 1
                     )
             )
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+        }
     }
 }
 
 struct MixerRecordButtonStyle: ButtonStyle {
+    var lounge: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+        MixerRecordFace(configuration: configuration, forcedLounge: lounge)
+    }
+}
+
+private struct MixerRecordFace: View {
+    let configuration: ButtonStyleConfiguration
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : 10)
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : 7)
             .foregroundStyle(MixerTheme.bgBottom)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .fill(configuration.isPressed ? MixerTheme.meterRed : MixerTheme.danger)
             )
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+        }
     }
 }
 
 struct MixerStandbyButtonStyle: ButtonStyle {
     var engaged: Bool
+    var lounge: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+        MixerStandbyFace(configuration: configuration, engaged: engaged, forcedLounge: lounge)
+    }
+}
+
+private struct MixerStandbyFace: View {
+    let configuration: ButtonStyleConfiguration
+    let engaged: Bool
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : 10)
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : 7)
             .foregroundStyle(engaged ? MixerTheme.bgBottom : MixerTheme.lime)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .fill(engaged ? MixerTheme.lime : MixerTheme.panelRaised)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .stroke(MixerTheme.lime.opacity(engaged ? 0.95 : 0.55), lineWidth: engaged ? 1.4 : 1)
             )
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+        }
     }
 }
 

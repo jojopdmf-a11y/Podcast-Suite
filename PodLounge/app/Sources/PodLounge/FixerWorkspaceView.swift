@@ -85,7 +85,8 @@ private struct FixerStatusSlot: View {
             progressLabel: model.busyProgressLabel,
             showMicrophoneSettings: model.microphoneSettingsVisible,
             hint: DeckStatusCopy.hint(lounge: true),
-            onOpenMicrophoneSettings: { model.openMicrophoneSettings() }
+            onOpenMicrophoneSettings: { model.openMicrophoneSettings() },
+            lounge: true
         )
     }
 }

@@ -9,9 +9,8 @@ public struct LevelerLoungeAboutButton: View {
     }
 
     public var body: some View {
-        Button("ABOUT") { session.requestLoungeAbout() }
-            .buttonStyle(LevelerGhostButtonStyle())
+        Button(LoungeFace.buttonTitle("ABOUT")) { session.requestLoungeAbout() }
+            .buttonStyle(LevelerGhostButtonStyle(lounge: true))
             .accessibilityIdentifier("leveler.about")
-            .controlSize(.small)
     }
 }

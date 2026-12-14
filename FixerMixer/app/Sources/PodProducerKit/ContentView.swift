@@ -66,6 +66,7 @@ struct ContentView: View {
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .environment(\.kitLounge, chrome == .lounge)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
         .background {
             if chrome == .lounge {
@@ -147,7 +148,8 @@ struct ContentView: View {
                 appName: DeckWordmark.joined,
                 tagline: "Record a strip, punch a cough, mix — still not an editor",
                 accent: MixerTheme.cyan,
-                suiteName: suiteName
+                suiteName: suiteName,
+                loungeLabels: chrome == .lounge
             )
         }
         .sheet(isPresented: $showExport) {
@@ -172,6 +174,7 @@ struct ContentView: View {
                     }
                 }
             )
+            .environment(\.kitLounge, chrome == .lounge)
         }
     }
 
@@ -561,7 +564,7 @@ struct ContentView: View {
                             : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
                     )
                 }
-                Button("STANDBY") { session.toggleRecordStandby() }
+                Button(LoungeFace.buttonTitle("STANDBY", lounge: chrome == .lounge)) { session.toggleRecordStandby() }
                     .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .lineLimit(1)
@@ -569,7 +572,7 @@ struct ContentView: View {
                     .disabled(session.isBouncing || session.isRecording)
                     .help("Live input meters on armed strips — does not write takes. Record starts tape. Monitor mics on your interface.")
                 if session.isRecording {
-                    Button("STOP REC") { session.toggleRecord() }
+                    Button(LoungeFace.buttonTitle("STOP REC", lounge: chrome == .lounge)) { session.toggleRecord() }
                         .buttonStyle(MixerRecordButtonStyle())
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .lineLimit(1)
@@ -618,8 +621,8 @@ struct ContentView: View {
                     : "Removes the selected empty speaker strip. Strips that already have audio stay."
             ) { removeStripFromMenu(Notification(name: .fixerMixerRemoveStrip)) }
             Button { toggleReorderFromMenu(Notification(name: .fixerMixerToggleReorder)) } label: {
-                Text("REORDER")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                Text(LoungeFace.buttonTitle("REORDER", lounge: chrome == .lounge))
+                    .font(.system(size: chrome == .lounge ? LoungeFace.buttonFontSize : 11, weight: chrome == .lounge ? .semibold : .bold, design: chrome == .lounge ? .default : .rounded))
                     .lineLimit(1)
             }
             .buttonStyle(MixerGhostButtonStyle(engaged: reorderStrips))
@@ -649,8 +652,8 @@ struct ContentView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+            Text(LoungeFace.buttonTitle(title, lounge: chrome == .lounge))
+                .font(.system(size: chrome == .lounge ? LoungeFace.buttonFontSize : 11, weight: chrome == .lounge ? .semibold : .bold, design: chrome == .lounge ? .default : .rounded))
                 .lineLimit(1)
         }
         .buttonStyle(MixerGhostButtonStyle())
@@ -678,17 +681,19 @@ struct ContentView: View {
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(MixerTheme.textPrimary)
-                Text("Any WAV, AIFF, MP3, M4A… becomes a channel — mono files are speakers (up to 8), stereo files are beds (up to 2). A _speakers folder still builds the TheStrip layout. New Track adds one empty speaker strip.")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(MixerTheme.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                Button("NEW SESSION") { session.newRecordSession() }
+                if chrome != .lounge {
+                    Text("Any WAV, AIFF, MP3, M4A… becomes a channel — mono files are speakers (up to 8), stereo files are beds (up to 2). A _speakers folder still builds the TheStrip layout. New Track adds one empty speaker strip.")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(MixerTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                }
+                Button(LoungeFace.buttonTitle("NEW SESSION", lounge: chrome == .lounge)) { session.newRecordSession() }
                     .buttonStyle(MixerPrimaryButtonStyle())
                     .padding(.top, 6)
                     .help("Empty mixer, no tracks. New Track adds one empty speaker strip. Arm IN, then Record. Monitor through your interface.")
                 if let onAddSelectedDepot, session.addSelectedLivesInValet == false {
-                    Button("ADD SELECTED") { onAddSelectedDepot() }
+                    Button(LoungeFace.buttonTitle("ADD SELECTED", lounge: chrome == .lounge)) { onAddSelectedDepot() }
                         .buttonStyle(MixerPrimaryButtonStyle())
                         .accessibilityIdentifier("fixer.addSelected")
                         .help("Add the file selected in TheValet. A mono file becomes a speaker strip. A stereo file becomes a music strip.")
@@ -697,10 +702,10 @@ struct ContentView: View {
                     Button("CHOOSE FOLDER…") { pickFolder() }
                         .buttonStyle(MixerGhostButtonStyle())
                 }
-                Button("CHOOSE FILES…") { pickFiles(append: false) }
+                Button(LoungeFace.buttonTitle("CHOOSE FILES…", lounge: chrome == .lounge)) { pickFiles(append: false) }
                     .buttonStyle(MixerGhostButtonStyle())
                     .help("Pick one or more audio files. Mono → speaker (up to 8); stereo → bed (up to 2).")
-                Button("LOAD MIX…") { pickMixFile() }
+                Button(LoungeFace.buttonTitle("LOAD MIX…", lounge: chrome == .lounge)) { pickMixFile() }
                     .buttonStyle(MixerGhostButtonStyle())
             }
         }
@@ -1265,8 +1270,13 @@ struct ContentView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .mixerPanel(glow: true)
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(session.selectedChannelID == ChannelStripState.masterID ? MixerTheme.lime : .clear, lineWidth: 2)
+            RoundedRectangle(cornerRadius: chrome == .lounge ? LoungeFace.panelCornerRadius : 12, style: .continuous)
+                .stroke(
+                    session.selectedChannelID == ChannelStripState.masterID
+                        ? (chrome == .lounge ? LoungeFace.selectionStroke : MixerTheme.lime)
+                        : .clear,
+                    lineWidth: chrome == .lounge ? 1 : 2
+                )
         )
     }
 

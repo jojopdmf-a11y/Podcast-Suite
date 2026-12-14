@@ -4,6 +4,7 @@ import SwiftUI
 /// Short in-app version of the suite Mac notes. Full copy for cougarcalc.com lives in
 /// `docs/cougarcalc-system-requirements.md`.
 struct MacNeedsView: View {
+    @Environment(\.kitLounge) private var kitLounge
     var inputFile: URL? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -71,7 +72,7 @@ struct MacNeedsView: View {
 
                 HStack {
                     Spacer()
-                    Button("DONE") { dismiss() }
+                    Button(LoungeFace.buttonTitle("DONE", lounge: kitLounge)) { dismiss() }
                         .buttonStyle(StripperPrimaryButtonStyle(compact: true))
                         .keyboardShortcut(.defaultAction)
                 }

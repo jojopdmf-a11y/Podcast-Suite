@@ -86,6 +86,8 @@ public struct ProducerStatusCluster: View {
     public var showMicrophoneSettings: Bool
     public var hint: String
     public var onOpenMicrophoneSettings: () -> Void
+    /// Lounge uses the same thin bar and Title Case on Open Settings. Standalone leaves this off.
+    public var lounge: Bool
 
     public init(
         status: String,
@@ -93,7 +95,8 @@ public struct ProducerStatusCluster: View {
         progressLabel: String?,
         showMicrophoneSettings: Bool,
         hint: String,
-        onOpenMicrophoneSettings: @escaping () -> Void
+        onOpenMicrophoneSettings: @escaping () -> Void,
+        lounge: Bool = false
     ) {
         self.status = status
         self.progress = progress
@@ -101,6 +104,7 @@ public struct ProducerStatusCluster: View {
         self.showMicrophoneSettings = showMicrophoneSettings
         self.hint = hint
         self.onOpenMicrophoneSettings = onOpenMicrophoneSettings
+        self.lounge = lounge
     }
 
     public var body: some View {
@@ -116,8 +120,8 @@ public struct ProducerStatusCluster: View {
                                 .frame(width: max(3, 72 * CGFloat(min(1, max(0, progress)))))
                         }
                     Text(DeckStatusCopy.progressText(label: progressLabel, fraction: progress))
-                        .font(.system(size: 9, weight: .bold, design: .rounded))
-                        .foregroundStyle(MixerTheme.lime)
+                        .font(.system(size: lounge ? 11 : 9, weight: lounge ? .semibold : .bold, design: .rounded))
+                        .foregroundStyle(lounge ? Color(red: 0.40, green: 0.86, blue: 0.58) : MixerTheme.lime)
                         .monospacedDigit()
                         .lineLimit(1)
                 }
@@ -134,12 +138,13 @@ public struct ProducerStatusCluster: View {
                 Button(action: onOpenMicrophoneSettings) {
                     Text(verbatim: DeckStatusCopy.openSettingsTitle)
                 }
-                .buttonStyle(MixerGhostButtonStyle())
+                .buttonStyle(MixerGhostButtonStyle(lounge: lounge))
                 .accessibilityIdentifier("decks.micSettings")
                 .help("Opens System Settings › Privacy & Security › Microphone")
             }
         }
         .frame(maxWidth: 340, alignment: .trailing)
+        .environment(\.kitLounge, lounge)
     }
 }
 
