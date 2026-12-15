@@ -8,6 +8,8 @@ import Testing
     #expect(StripperLoungeModel.showsPreviewButton(chrome: .standalone, previewToggleIsSet: true) == false)
     #expect(StripperLoungeModel.showsPreviewButton(chrome: .lounge, previewToggleIsSet: false) == false)
     #expect(StripperLoungeModel.showsPreviewButton(chrome: .lounge, previewToggleIsSet: true))
+    #expect(StripperLoungeModel.showsNamingCardPlayButton(chrome: .lounge) == false)
+    #expect(StripperLoungeModel.showsNamingCardPlayButton(chrome: .standalone) == false)
     let model = StripperLoungeModel(chrome: .standalone)
     #expect(model.previewToggle == nil)
     #expect(model.isPreviewing == nil)
@@ -50,6 +52,32 @@ import Testing
     #expect(EngineRunner.formatElapsed(3661) == "1h 1m 01s")
 }
 
+@Test func playheadFractionClampsAndSeekMapsAcrossTheWaveform() {
+    #expect(StripPlayhead.fraction(time: 0, duration: 0) == 0)
+    #expect(StripPlayhead.fraction(time: 5, duration: 10) == 0.5)
+    #expect(StripPlayhead.fraction(time: -2, duration: 10) == 0)
+    #expect(StripPlayhead.fraction(time: 40, duration: 10) == 1)
+    let middle = StripPlayhead.time(atX: 150, waveformOrigin: 50, waveformWidth: 200, duration: 8)
+    #expect(abs((middle ?? -1) - 4) < 0.000_1)
+    #expect(StripPlayhead.time(atX: 10, waveformOrigin: 50, waveformWidth: 200, duration: 8) == 0)
+    #expect(StripPlayhead.time(atX: 10, waveformOrigin: 0, waveformWidth: 0, duration: 8) == nil)
+}
+
+@Test func waveformPeaksComeFromTheFileOffAFlatSilence() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("strip-peaks-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appendingPathComponent("tone.wav")
+    try Data(peakedWAV()).write(to: url)
+    let peaks = StripWaveformPeaksLoader.load(url: url, buckets: 8)
+    #expect(peaks.duration > 0.4)
+    #expect(peaks.duration < 0.7)
+    #expect(peaks.peaks.count >= 4)
+    let first = peaks.peaks.first ?? 1
+    let last = peaks.peaks.last ?? 0
+    #expect(last > first)
+}
+
 @Test func stubSplitWritesTracksWithoutAModelDownload() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("stripper-stub-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -64,6 +92,39 @@ import Testing
     let json = try String(contentsOf: written.speakersJSON, encoding: .utf8)
     #expect(json.contains("Speaker_1"))
     #expect(json.contains("Music_and_SFX"))
+}
+
+/// One second-ish clip: silence, then a loud half, so the later buckets are taller.
+private func peakedWAV() -> Data {
+    let rate = 8_000
+    let frames = 4_000
+    let channels = 1
+    let bits = 16
+    let block = channels * bits / 8
+    let dataBytes = frames * block
+    var bytes = Data(count: 44 + dataBytes)
+    func write(_ text: String, at offset: Int) {
+        bytes.replaceSubrange(offset ..< (offset + text.count), with: Data(text.utf8))
+    }
+    write("RIFF", at: 0)
+    write("WAVE", at: 8)
+    write("fmt ", at: 12)
+    write("data", at: 36)
+    bytes.replaceSubrange(4 ..< 8, with: uint32(UInt32(36 + dataBytes)))
+    bytes.replaceSubrange(16 ..< 20, with: uint32(16))
+    bytes.replaceSubrange(20 ..< 22, with: uint16(1))
+    bytes.replaceSubrange(22 ..< 24, with: uint16(UInt16(channels)))
+    bytes.replaceSubrange(24 ..< 28, with: uint32(UInt32(rate)))
+    bytes.replaceSubrange(28 ..< 32, with: uint32(UInt32(rate * block)))
+    bytes.replaceSubrange(32 ..< 34, with: uint16(UInt16(block)))
+    bytes.replaceSubrange(34 ..< 36, with: uint16(UInt16(bits)))
+    bytes.replaceSubrange(40 ..< 44, with: uint32(UInt32(dataBytes)))
+    for frame in frames / 2 ..< frames {
+        var sample = Int16(12_000).littleEndian
+        let start = 44 + frame * block
+        bytes.replaceSubrange(start ..< (start + 2), with: Data(bytes: &sample, count: 2))
+    }
+    return bytes
 }
 
 private func silentWAV(frames: Int, rate: Int) -> Data {

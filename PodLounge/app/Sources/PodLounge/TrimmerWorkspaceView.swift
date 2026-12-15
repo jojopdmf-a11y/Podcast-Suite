@@ -207,7 +207,7 @@ struct TrimmerWorkspaceView: View {
                 .buttonStyle(LoungeButtonStyle())
                 .disabled(canAddSelected == false)
                 .accessibilityIdentifier("thecut.addSelected")
-                .help("Add the file selected in TheValet onto the first empty lane.")
+                .help("Add the file selected in TheValet onto the selected track, at the playhead.")
             Spacer(minLength: 8)
             Button { zoom(by: 1 / TrimmerViewport.zoomFactor) } label: { Image(systemName: "minus") }
                 .buttonStyle(LoungeButtonStyle())
@@ -1255,10 +1255,16 @@ struct TrimmerWorkspaceView: View {
         return CutAddSelected.isEnabled(relativePath: asset.relativePath)
     }
 
-    /// Same lane a drop on the first empty lane would use, at the start of that lane.
+    /// Selected track at the playhead. TheCut always has a selected track; it starts on Episode Mix.
     private func addSelectedFromValet() {
         guard let id = session.selectedAssetID else { return }
-        placeAssetFromValet(id)
+        let clips = shown.clips.map { (track: $0.track, end: $0.end) }
+        let spot = CutAddSelected.placement(
+            clips: clips,
+            selectedTrack: selectedTrack,
+            playhead: transport.playhead
+        )
+        place(assetID: id, on: spot.track, at: spot.time)
     }
 
     private func placeAssetFromValet(_ assetID: String) {

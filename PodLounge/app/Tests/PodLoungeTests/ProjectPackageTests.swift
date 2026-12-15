@@ -51,7 +51,7 @@ private func expect<T: Error & Equatable>(
     let package = try ProjectPackage.create(at: folder, name: "Morning Show")
     #expect(package.manifest.formatVersion == PackageLayout.formatVersion)
     #expect(FileManager.default.fileExists(atPath: package.rootURL.appendingPathComponent("recovery").path))
-    #expect(FileManager.default.fileExists(atPath: package.rootURL.appendingPathComponent("depot/results").path))
+    #expect(FileManager.default.fileExists(atPath: package.rootURL.appendingPathComponent("theValet/results").path))
     let stub = try String(contentsOf: package.rootURL.appendingPathComponent("workspaces/fixer.json"), encoding: .utf8)
     #expect(stub == "{}\n")
 
@@ -93,15 +93,15 @@ private func expect<T: Error & Equatable>(
     #expect(try Data(contentsOf: depotURL) == depotBytes)
     #expect(try FileManager.default.attributesOfItem(atPath: depotURL.path)[.modificationDate] as? Date == depotDate)
     let originals = try FileManager.default.contentsOfDirectory(
-        at: package.rootURL.appendingPathComponent("depot/originals"),
+        at: package.rootURL.appendingPathComponent("theValet/originals"),
         includingPropertiesForKeys: nil
     )
     #expect(originals.count == 1)
     #expect(originals[0].lastPathComponent == "episode.wav")
     let raw = try String(contentsOf: package.manifestURL, encoding: .utf8)
-    #expect(raw.contains("depot/originals/episode.wav"))
+    #expect(raw.contains("theValet/originals/episode.wav"))
     #expect(raw.contains(asset.id))
-    #expect(!raw.contains("depot/originals/\(asset.id).wav"))
+    #expect(!raw.contains("theValet/originals/\(asset.id).wav"))
     #expect(!raw.contains(source.deletingLastPathComponent().path))
     #expect(!raw.hasPrefix("/"))
     #expect(!raw.contains("\"relativePath\" : \"/"))
@@ -119,8 +119,8 @@ private func expect<T: Error & Equatable>(
     #expect(alpha.id != beta.id)
     #expect(alpha.displayName == "episode.wav")
     #expect(beta.displayName == "episode.wav")
-    #expect(alpha.relativePath == "depot/originals/episode.wav")
-    #expect(beta.relativePath == "depot/originals/episode 2.wav")
+    #expect(alpha.relativePath == "theValet/originals/episode.wav")
+    #expect(beta.relativePath == "theValet/originals/episode 2.wav")
     #expect(try Data(contentsOf: package.resolvedURL(for: alpha)) == Data("alpha-take".utf8))
     #expect(try Data(contentsOf: package.resolvedURL(for: beta)) == Data("beta-take".utf8))
     #expect(try Data(contentsOf: first) == Data("alpha-take".utf8))
@@ -128,13 +128,13 @@ private func expect<T: Error & Equatable>(
 
     let resultSource = try scratch.file("bounce.wav", "limited")
     let result = try package.importMedia(from: resultSource, kind: .result, producedBy: "limiter")
-    #expect(result.relativePath == "depot/results/bounce.wav")
+    #expect(result.relativePath == "theValet/results/bounce.wav")
     #expect(result.producedBy == "limiter")
     #expect(try Data(contentsOf: package.resolvedURL(for: result)) == Data("limited".utf8))
 
     let odd = try scratch.file("clip.not an ext", "odd-bytes")
     let stored = try package.importMedia(from: odd, kind: .original, producedBy: nil)
-    #expect(stored.relativePath == "depot/originals/clip.not an ext.bin")
+    #expect(stored.relativePath == "theValet/originals/clip.not an ext.bin")
     #expect(stored.displayName == "clip.not an ext")
 }
 
@@ -218,7 +218,7 @@ private func expect<T: Error & Equatable>(
           "importedAt" : "2026-01-01T00:00:00Z",
           "kind" : "original",
           "producedBy" : null,
-          "relativePath" : "depot/originals/../../secret.txt"
+          "relativePath" : "theValet/originals/../../secret.txt"
         }
       ],
       "createdAt" : "2026-01-01T00:00:00Z",
@@ -230,7 +230,7 @@ private func expect<T: Error & Equatable>(
     """
     try Data(escape.utf8).write(to: futureURL)
     let escapeBytes = try Data(contentsOf: futureURL)
-    expect(PackageError.pathEscapesPackage("depot/originals/../../secret.txt")) {
+    expect(PackageError.pathEscapesPackage("theValet/originals/../../secret.txt")) {
         _ = try ProjectPackage.open(at: folder)
     }
     #expect(try Data(contentsOf: futureURL) == escapeBytes)
@@ -252,7 +252,7 @@ private func expect<T: Error & Equatable>(
     missing.manifest.projectName = "Still missing"
     try missing.save()
     let originals = try FileManager.default.contentsOfDirectory(
-        at: missing.rootURL.appendingPathComponent("depot/originals"),
+        at: missing.rootURL.appendingPathComponent("theValet/originals"),
         includingPropertiesForKeys: nil
     )
     #expect(originals.isEmpty)
@@ -290,7 +290,7 @@ private func expect<T: Error & Equatable>(
     #expect(try scratch.manifestData(package) == before)
     #expect(package.manifest.assets.isEmpty)
 
-    let originals = package.rootURL.appendingPathComponent("depot/originals")
+    let originals = package.rootURL.appendingPathComponent("theValet/originals")
     try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: originals.path)
     defer {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: originals.path)
@@ -440,7 +440,7 @@ private func expect<T: Error & Equatable>(
     #expect(result.kind == .result)
     #expect(result.producedBy == "limiter")
     #expect(result.displayName == "Episode – Leveled (UNIVERSAL).wav")
-    #expect(result.relativePath == "depot/results/Episode – Leveled (UNIVERSAL).wav")
+    #expect(result.relativePath == "theValet/results/Episode – Leveled (UNIVERSAL).wav")
     // A result stays in the list. The file already selected stays selected.
     #expect(package.manifest.selectedAssetID == source.id)
     #expect(package.manifest.assets.count == 2)
@@ -506,7 +506,7 @@ private func expect<T: Error & Equatable>(
     let package = try ProjectPackage.create(at: scratch.root.appendingPathComponent("Show.podlounge"), name: "Show")
     let asset = try package.importMedia(from: source, kind: .original, producedBy: nil, select: true)
     #expect(asset.displayName == "Morning Show.wav")
-    #expect(asset.relativePath == "depot/originals/Morning Show.wav")
+    #expect(asset.relativePath == "theValet/originals/Morning Show.wav")
     #expect(UUID(uuidString: asset.id) != nil)
     #expect(!asset.relativePath.contains(asset.id))
     #expect(try Data(contentsOf: package.resolvedURL(for: asset)) == Data("SHOW-BYTES".utf8))
@@ -518,15 +518,15 @@ private func expect<T: Error & Equatable>(
         displayName: "Morning Show Leveled.wav"
     )
     #expect(result.displayName == "Morning Show Leveled.wav")
-    #expect(result.relativePath == "depot/results/Morning Show Leveled.wav")
+    #expect(result.relativePath == "theValet/results/Morning Show Leveled.wav")
     #expect(UUID(uuidString: result.id) != nil)
     #expect(result.id != asset.id)
     #expect(package.manifest.selectedAssetID == asset.id)
 
     let reopened = try ProjectPackage.open(at: package.rootURL)
     #expect(reopened.manifest.assets.map(\.relativePath) == [
-        "depot/originals/Morning Show.wav",
-        "depot/results/Morning Show Leveled.wav",
+        "theValet/originals/Morning Show.wav",
+        "theValet/results/Morning Show Leveled.wav",
     ])
     #expect(ProjectPackage.exportCopySuggestedName(
         displayName: result.displayName,
@@ -545,9 +545,9 @@ private func expect<T: Error & Equatable>(
         imported.append(try package.importMedia(from: source, kind: .original, producedBy: nil))
     }
     #expect(imported.map(\.relativePath) == [
-        "depot/originals/episode.wav",
-        "depot/originals/episode 2.wav",
-        "depot/originals/episode 3.wav",
+        "theValet/originals/episode.wav",
+        "theValet/originals/episode 2.wav",
+        "theValet/originals/episode 3.wav",
     ])
     #expect(imported.map(\.displayName) == ["episode.wav", "episode.wav", "episode.wav"])
     #expect(Set(imported.map(\.id)).count == 3)
@@ -560,14 +560,14 @@ private func expect<T: Error & Equatable>(
     let casePackage = try ProjectPackage.create(at: scratch.root.appendingPathComponent("Case.podlounge"), name: "Case")
     let first = try casePackage.importMedia(from: upper, kind: .original, producedBy: nil)
     let second = try casePackage.importMedia(from: lower, kind: .original, producedBy: nil)
-    #expect(first.relativePath == "depot/originals/Episode.wav")
-    #expect(second.relativePath == "depot/originals/episode 2.wav")
+    #expect(first.relativePath == "theValet/originals/Episode.wav")
+    #expect(second.relativePath == "theValet/originals/episode 2.wav")
     #expect(try Data(contentsOf: casePackage.resolvedURL(for: first)) == Data("UPPER".utf8))
     #expect(try Data(contentsOf: casePackage.resolvedURL(for: second)) == Data("LOWER".utf8))
 
     let sameName = try scratch.file("episode.wav", "RESULT", in: scratch.root.appendingPathComponent("result"))
     let result = try package.importResult(from: sameName, producedBy: "limiter", displayName: "episode.wav")
-    #expect(result.relativePath == "depot/results/episode.wav")
+    #expect(result.relativePath == "theValet/results/episode.wav")
 }
 
 @Test func depotFileNamesStripIllegalCharacters() throws {
@@ -577,13 +577,13 @@ private func expect<T: Error & Equatable>(
     let rendered = try scratch.file("rendered.wav", "LEVELED")
     let quiz = try package.importResult(from: rendered, producedBy: "limiter", displayName: "Quiz: Show?.wav")
     #expect(quiz.displayName == "Quiz: Show?.wav")
-    #expect(quiz.relativePath == "depot/results/Quiz Show.wav")
+    #expect(quiz.relativePath == "theValet/results/Quiz Show.wav")
     #expect(ProjectPackage.exportCopySuggestedName(displayName: quiz.displayName, relativePath: quiz.relativePath) == "Quiz Show.wav")
 
     let slashy = try scratch.file("again.wav", "SLASH")
     let joined = try package.importResult(from: slashy, producedBy: "limiter", displayName: "A/B Test.wav")
     #expect(joined.displayName == "AB Test.wav")
-    #expect(joined.relativePath == "depot/results/AB Test.wav")
+    #expect(joined.relativePath == "theValet/results/AB Test.wav")
 
     let marked = try scratch.file("third.wav", "MARKS")
     let cleaned = try package.importResult(
@@ -592,19 +592,19 @@ private func expect<T: Error & Equatable>(
         displayName: "No*pe\"<>|Name?.wav"
     )
     #expect(cleaned.displayName == "No*pe\"<>|Name?.wav")
-    #expect(cleaned.relativePath == "depot/results/No pe Name.wav")
+    #expect(cleaned.relativePath == "theValet/results/No pe Name.wav")
 
     let broken = try scratch.file("fourth.wav", "BREAK")
     let collapsed = try package.importResult(from: broken, producedBy: "limiter", displayName: "Bad\nName.wav")
     #expect(collapsed.displayName == "BadName.wav")
-    #expect(collapsed.relativePath == "depot/results/BadName.wav")
+    #expect(collapsed.relativePath == "theValet/results/BadName.wav")
 
     let reopened = try ProjectPackage.open(at: package.rootURL)
     #expect(reopened.manifest.assets.map(\.relativePath) == [
-        "depot/results/Quiz Show.wav",
-        "depot/results/AB Test.wav",
-        "depot/results/No pe Name.wav",
-        "depot/results/BadName.wav",
+        "theValet/results/Quiz Show.wav",
+        "theValet/results/AB Test.wav",
+        "theValet/results/No pe Name.wav",
+        "theValet/results/BadName.wav",
     ])
 }
 
@@ -614,8 +614,8 @@ private func expect<T: Error & Equatable>(
     let folder = scratch.root.appendingPathComponent("Legacy.podlounge")
     let package = try ProjectPackage.create(at: folder, name: "Legacy")
     let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-    let relative = "depot/originals/\(id).wav"
-    let audio = folder.appendingPathComponent("depot/originals/\(id).wav")
+    let relative = "theValet/originals/\(id).wav"
+    let audio = folder.appendingPathComponent("theValet/originals/\(id).wav")
     let bytes = Data("legacy-bytes".utf8)
     try bytes.write(to: audio)
     package.manifest.assets = [
@@ -643,14 +643,14 @@ private func expect<T: Error & Equatable>(
 
     try opened.save()
     let names = try FileManager.default.contentsOfDirectory(
-        at: folder.appendingPathComponent("depot/originals"),
+        at: folder.appendingPathComponent("theValet/originals"),
         includingPropertiesForKeys: nil
     )
     #expect(names.map(\.lastPathComponent).sorted() == ["\(id).wav"])
 
     let added = try scratch.file("notes.wav", "new-bytes")
     let imported = try opened.importMedia(from: added, kind: .original, producedBy: nil)
-    #expect(imported.relativePath == "depot/originals/notes.wav")
+    #expect(imported.relativePath == "theValet/originals/notes.wav")
     #expect(FileManager.default.fileExists(atPath: audio.path))
     #expect(try Data(contentsOf: audio) == bytes)
 }
@@ -673,7 +673,7 @@ private func expect<T: Error & Equatable>(
     #expect(try Data(contentsOf: destination) == depotBefore)
     #expect(try Data(contentsOf: depotURL) == depotBefore)
     #expect(try Data(contentsOf: package.manifestURL) == manifestBefore)
-    #expect(package.manifest.assets.map(\.relativePath) == ["depot/originals/episode.wav"])
+    #expect(package.manifest.assets.map(\.relativePath) == ["theValet/originals/episode.wav"])
     #expect(package.manifest.selectedAssetID == asset.id)
     #expect(try FileManager.default.attributesOfItem(atPath: depotURL.path)[.modificationDate] as? Date == depotDate)
     #expect(try Data(contentsOf: source) == Data("COPY-BYTES".utf8))
@@ -697,7 +697,7 @@ private func expect<T: Error & Equatable>(
     }
     #expect(!FileManager.default.fileExists(atPath: inner.path))
 
-    let deep = wrapper.appendingPathComponent("depot/results/Deep.podlounge")
+    let deep = wrapper.appendingPathComponent("theValet/results/Deep.podlounge")
     expect(PackageError.operationFailed(ProjectPackage.nestedProjectMessage)) {
         _ = try ProjectPackage.create(at: deep, name: "Deep")
     }
@@ -751,7 +751,7 @@ private func expect<T: Error & Equatable>(
     #expect(package.manifest.selectedAssetID == kept.id)
     #expect(!FileManager.default.fileExists(atPath: take.path))
     let adoptedURL = try package.resolvedURL(for: adopted)
-    #expect(adoptedURL.path.contains("/depot/results/"))
+    #expect(adoptedURL.path.contains("/theValet/results/"))
     #expect(try Data(contentsOf: adoptedURL) == Data("take-one".utf8))
     #expect(try Data(contentsOf: original) == originalBytes)
     #expect(adopted.producedBy == "fixer")

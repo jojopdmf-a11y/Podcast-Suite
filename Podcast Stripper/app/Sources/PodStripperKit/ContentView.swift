@@ -13,6 +13,10 @@ public struct StripperRootView: View {
 
     private var lounge: Bool { model.chrome == .lounge }
 
+    private var showingStemLanes: Bool {
+        lounge && model.namingVisible && model.namingRows.isEmpty == false
+    }
+
     private var activeInput: URL? {
         lounge ? model.inputURL : inputFile
     }
@@ -163,10 +167,12 @@ public struct StripperRootView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(StripperTheme.panel)
-            // Fake “waveform” atmosphere
-            WaveformBackdrop()
-                .opacity(isDropTargeted ? 0.55 : 0.28)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if showingStemLanes == false {
+                // Fake “waveform” atmosphere. Hidden once the real stem lanes are up.
+                WaveformBackdrop()
+                    .opacity(isDropTargeted ? 0.55 : 0.28)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
 
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(
@@ -175,6 +181,22 @@ public struct StripperRootView: View {
                 )
                 .shadow(color: (isDropTargeted ? StripperTheme.lime : StripperTheme.cyan).opacity(0.4), radius: isDropTargeted ? 12 : 6)
 
+            if showingStemLanes {
+                StripStemBoard(
+                    sourceURL: model.inputURL,
+                    sourceTitle: model.inputTitle.isEmpty ? "Source" : model.inputTitle,
+                    lanes: model.namingRows.map {
+                        StripStemLane(id: $0.id, url: $0.sourceURL, name: $0.roleLabel, role: $0.roleLabel)
+                    },
+                    playhead: model.previewPlayhead?() ?? 0,
+                    epoch: model.previewEpoch,
+                    isPreviewing: { model.isPreviewing?($0) ?? false },
+                    onToggle: { model.previewToggle?($0) },
+                    onSeek: { model.previewSeek?($0) }
+                )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            } else {
             VStack(spacing: 10) {
                 Image(systemName: "waveform")
                     .font(.system(size: lounge ? 22 : 40, weight: .light))
@@ -226,12 +248,14 @@ public struct StripperRootView: View {
                 }
             }
             .padding(20)
+            }
         }
         .frame(maxWidth: .infinity, minHeight: lounge ? 64 : 168)
-        .onTapGesture {
+        .frame(height: showingStemLanes ? StripStemLayout.loungePanelHeight : nil)
+        .modifier(StripDropOpenModifier(enabled: showingStemLanes == false) {
             guard model.sourceLocked == false, runner.isRunning == false else { return }
             pickInput()
-        }
+        })
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
         .animation(.easeOut(duration: 0.18), value: isDropTargeted)
     }
@@ -606,7 +630,7 @@ public struct StripperRootView: View {
                 .foregroundStyle(StripperTheme.cyan)
             ForEach(model.namingRows.indices, id: \.self) { index in
                 HStack(spacing: 8) {
-                    if showsStripperPreview {
+                    if StripperLoungeModel.showsNamingCardPlayButton(chrome: model.chrome), showsStripperPreview {
                         stripperPreviewButton(
                             url: model.namingRows[index].sourceURL,
                             identifier: "stripper.preview.\(index)"
@@ -799,6 +823,20 @@ public struct StripperRootView: View {
     private func restoreOutputFolder() {
         if let path = UserDefaults.standard.string(forKey: "lastOutputFolder") {
             outputFolder = URL(fileURLWithPath: path)
+        }
+    }
+}
+
+private struct StripDropOpenModifier: ViewModifier {
+    var enabled: Bool
+    var action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onTapGesture(perform: action)
+        } else {
+            content
         }
     }
 }

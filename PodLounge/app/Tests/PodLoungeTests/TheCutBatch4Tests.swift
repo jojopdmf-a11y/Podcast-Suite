@@ -119,7 +119,7 @@ import Testing
     #expect(saved.contains("\"markers\""))
     #expect(saved.contains("\"gainDB\""))
     #expect(saved.contains("Interview"))
-    #expect(asset.relativePath.hasPrefix("depot/"))
+    #expect(asset.relativePath.hasPrefix("theValet/"))
 
     let reopened = try ProjectPackage.open(at: folder)
     #expect(reopened.manifest.assets.map(\.relativePath) == [asset.relativePath])

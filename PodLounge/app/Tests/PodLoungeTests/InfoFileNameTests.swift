@@ -157,7 +157,7 @@ private func makeLegacyPackage(_ scratch: Scratch, folderName: String, name: Str
     let folder = try makeLegacyPackage(scratch, folderName: "Show.podlounge", name: "Legacy Show")
     let decoy = Data("{\"hello\":true}\n".utf8)
     try decoy.write(to: folder.appendingPathComponent("notes.json"))
-    try decoy.write(to: folder.appendingPathComponent("depot/originals/decoy.json"))
+    try decoy.write(to: folder.appendingPathComponent("theValet/originals/decoy.json"))
     try decoy.write(to: folder.appendingPathComponent("recovery/decoy.json"))
     try decoy.write(to: folder.appendingPathComponent("workspaces/decoy.json"))
     let before = try treeStamp(folder)
@@ -175,7 +175,7 @@ private func makeLegacyPackage(_ scratch: Scratch, folderName: String, name: Str
     defer { scratch.cleanup() }
     let folder = try makeLegacyPackage(scratch, folderName: "Show.podlounge", name: "Legacy Show")
     let notes = folder.appendingPathComponent("notes.json")
-    let depotDecoy = folder.appendingPathComponent("depot/originals/decoy.json")
+    let depotDecoy = folder.appendingPathComponent("theValet/originals/decoy.json")
     let recoveryDecoy = folder.appendingPathComponent("recovery/decoy.json")
     let workspaceDecoy = folder.appendingPathComponent("workspaces/decoy.json")
     let decoy = Data("{\"hello\":true}\n".utf8)
@@ -223,7 +223,7 @@ private func makeLegacyPackage(_ scratch: Scratch, folderName: String, name: Str
     try FileManager.default.moveItem(at: oldFolder, to: newFolder)
     let notes = Data("{\"hello\":true}\n".utf8)
     try notes.write(to: newFolder.appendingPathComponent("notes.json"))
-    let depotDecoy = newFolder.appendingPathComponent("depot/originals/decoy.json")
+    let depotDecoy = newFolder.appendingPathComponent("theValet/originals/decoy.json")
     try Data(try Data(contentsOf: newFolder.appendingPathComponent("OldName.json"))).write(to: depotDecoy)
 
     let opened = try ProjectPackage.open(at: newFolder)
@@ -249,7 +249,7 @@ private func makeLegacyPackage(_ scratch: Scratch, folderName: String, name: Str
     let other = String(decoding: raw, as: UTF8.self).replacingOccurrences(of: "Show", with: "Other")
     try Data(other.utf8).write(to: folder.appendingPathComponent("Beta.json"))
     try Data("not a project\n".utf8).write(to: folder.appendingPathComponent("notes.json"))
-    try raw.write(to: folder.appendingPathComponent("depot/results/decoy.json"))
+    try raw.write(to: folder.appendingPathComponent("theValet/results/decoy.json"))
     try raw.write(to: folder.appendingPathComponent("recovery/decoy.json"))
     try raw.write(to: folder.appendingPathComponent("workspaces/decoy.json"))
     let before = try treeStamp(folder)
@@ -263,7 +263,7 @@ private func makeLegacyPackage(_ scratch: Scratch, folderName: String, name: Str
     try FileManager.default.removeItem(at: folder.appendingPathComponent("Beta.json"))
     let opened = try ProjectPackage.open(at: folder)
     #expect(opened.manifest.projectName == "Show")
-    #expect(ProjectPackage.locateRoot(from: folder.appendingPathComponent("depot/results/decoy.json"))?.lastPathComponent == "Show.podlounge")
+    #expect(ProjectPackage.locateRoot(from: folder.appendingPathComponent("theValet/results/decoy.json"))?.lastPathComponent == "Show.podlounge")
 }
 
 @Test func recoveryAndExportKeepTheNameFile() throws {

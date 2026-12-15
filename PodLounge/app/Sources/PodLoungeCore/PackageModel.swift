@@ -7,10 +7,11 @@ public enum PackageLayout {
     public static let pathExtension = "podlounge"
     /// Used when the folder name sanitizes to nothing.
     public static let fallbackInfoFileName = "Project.json"
+    /// New projects. An older project that still has `depot/` is left where it is.
     public static let reservedDirectories = [
-        "depot",
-        "depot/originals",
-        "depot/results",
+        "theValet",
+        "theValet/originals",
+        "theValet/results",
         "workspaces",
         "recovery",
     ]
@@ -55,6 +56,28 @@ public enum PackageLayout {
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return text
+    }
+}
+
+/// Which on-disk folder holds this project's audio.
+/// New projects create `theValet`. An existing `depot` folder is used as-is.
+/// Nothing is renamed, moved, or deleted.
+public enum MediaLayout {
+    public static let currentFolder = "theValet"
+    public static let legacyFolder = "depot"
+    public static let folderNames = [currentFolder, legacyFolder]
+
+    /// `theValet` when that directory exists, otherwise `depot` when that directory exists,
+    /// otherwise `theValet` (the name a new project creates).
+    public static func folderName(in root: URL) -> String {
+        if isDirectory(root.appendingPathComponent(currentFolder)) { return currentFolder }
+        if isDirectory(root.appendingPathComponent(legacyFolder)) { return legacyFolder }
+        return currentFolder
+    }
+
+    private static func isDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 }
 

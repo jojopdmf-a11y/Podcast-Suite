@@ -53,7 +53,7 @@ import Testing
     )
     #expect(asset.kind == .result)
     #expect(asset.producedBy == "fixer")
-    #expect(asset.relativePath.contains("depot/results/"))
+    #expect(asset.relativePath.contains("theValet/results/"))
     #expect(try Data(contentsOf: source) == original)
     #expect(FileManager.default.fileExists(atPath: source.path))
 }

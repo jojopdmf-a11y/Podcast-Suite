@@ -89,11 +89,18 @@ public enum AssetKind: String, Codable, Sendable {
     case original
     case result
 
-    public var depotDirectory: String {
+    /// `originals` or `results`, under whichever media folder the project uses.
+    public var mediaSubdirectory: String {
         switch self {
-        case .original: "depot/originals"
-        case .result: "depot/results"
+        case .original: "originals"
+        case .result: "results"
         }
+    }
+
+    /// Path prefix for a new project (`theValet/originals` or `theValet/results`).
+    /// A package that still has `depot/` builds paths from `ProjectPackage.mediaDirectory(for:)`.
+    public var depotDirectory: String {
+        "\(MediaLayout.currentFolder)/\(mediaSubdirectory)"
     }
 
     public var label: String {

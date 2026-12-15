@@ -353,7 +353,7 @@ final class QuickCheckUITests: XCTestCase {
         }
         let stem = stringValue("leveler.resultName", in: app).trimmingCharacters(in: .whitespacesAndNewlines)
         let display = stem.lowercased().hasSuffix(".\(kind)") ? stem : "\(stem).\(kind)"
-        let before = Set(files(in: config.project.appendingPathComponent("depot/results")).map(\.path))
+        let before = Set(files(in: projectResultsDirectory(config.project)).map(\.path))
         guard waitEnabled("leveler.export", in: app, timeout: 20), click("leveler.export", in: app) else {
             record(title, false, "Export to TheValet was not available. \(statusText(statusRaw(app)))")
             shoot("lounge-no-\(kind)", app)
@@ -365,7 +365,7 @@ final class QuickCheckUITests: XCTestCase {
             if text.contains("Analyzing") || text.contains("Leveling to") { rescanned = true }
             return text.contains("Saved result to TheValet")
         }
-        let after = files(in: config.project.appendingPathComponent("depot/results"))
+        let after = files(in: projectResultsDirectory(config.project))
         let added = after.filter { before.contains($0.path) == false }
         let selected = stringValue("depot.selectedName", in: app)
         let source = sourceName(app)
@@ -415,7 +415,7 @@ final class QuickCheckUITests: XCTestCase {
             return
         }
 
-        let resultsDir = config.project.appendingPathComponent("depot/results")
+        let resultsDir = projectResultsDirectory(config.project)
         let beforeCancel = Set(files(in: resultsDir).map(\.path))
         guard waitEnabled("stripper.split", in: app, timeout: 20), click("stripper.split", in: app) else {
             record("Pod Lounge Stripper cancel leaves nothing behind", false, "Split Into Tracks was not available.")
@@ -893,6 +893,14 @@ final class QuickCheckUITests: XCTestCase {
         updated.screenshots = screenshots
         updated.blocked = scratch.appendingPathComponent("BLOCKED.txt")
         return updated
+    }
+
+    /// New projects store results in `theValet/results`. An older `depot/` project still counts.
+    private func projectResultsDirectory(_ project: URL) -> URL {
+        if FileManager.default.fileExists(atPath: project.appendingPathComponent("theValet").path) {
+            return project.appendingPathComponent("theValet/results")
+        }
+        return project.appendingPathComponent("depot/results")
     }
 
     private func files(in directory: URL) -> [URL] {

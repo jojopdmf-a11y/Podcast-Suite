@@ -1,6 +1,7 @@
 import Foundation
 
-/// On-screen name for the project audio list. The folder on disk stays `depot/`.
+/// On-screen name for the project audio list.
+/// New projects store audio in `theValet/`. Older projects that still have `depot/` keep it.
 public enum LoungeCopy {
     public static let valet = "TheValet"
 

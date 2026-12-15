@@ -1,6 +1,12 @@
 import PodLoungeCore
 import SwiftUI
 
+enum ValetColumns {
+    /// Wide enough for "Original" and the KIND header, and no wider. Length stays readable beside it.
+    static let kind: CGFloat = 58
+    static let length: CGFloat = 52
+}
+
 struct DepotSidebar: View {
     @EnvironmentObject private var session: ProjectSession
     @State private var finderDropHover = false
@@ -94,9 +100,11 @@ struct DepotSidebar: View {
             Text("NAME")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("KIND")
-                .frame(width: 72, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: ValetColumns.kind, alignment: .leading)
             Text("LENGTH")
-                .frame(width: 52, alignment: .trailing)
+                .frame(width: ValetColumns.length, alignment: .trailing)
         }
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(LoungeTheme.textDim)
@@ -245,7 +253,9 @@ private struct DepotRow: View {
                     Text(asset.kind.label)
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(asset.kind == .original ? LoungeTheme.original : LoungeTheme.result)
-                        .frame(width: 72, alignment: .leading)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: ValetColumns.kind, alignment: .leading)
                     Text(length)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(LoungeTheme.textDim)
