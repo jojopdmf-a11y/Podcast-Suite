@@ -123,6 +123,7 @@ public struct LevelerRootView: View {
         .onChange(of: session.meterMode) { _, _ in onControlsChanged?() }
         .onChange(of: session.peakHold) { _, _ in onControlsChanged?() }
         .onChange(of: session.playAfter) { _, _ in onControlsChanged?() }
+        .environment(\.kitLounge, mode == .lounge)
         .onChange(of: session.sourceURL) { _, _ in
             guard mode == .application else { return }
             standaloneResultFollowsSource = true
@@ -320,7 +321,7 @@ public struct LevelerRootView: View {
                 settings: $output,
                 resultName: resultName,
                 followsSource: resultNameFollowsSource,
-                primaryTitle: session.isBusy ? "WORKING…" : "Export to TheValet",
+                primaryTitle: session.isBusy ? "Working…" : "Export to TheValet",
                 primaryHelp: "Render the leveled file into the project. The original is not changed, and TheValet selection stays on this file.",
                 primaryDisabled: !session.canExportLeveled || onSaveToDepot == nil,
                 primaryAction: saveToDepot,
@@ -471,6 +472,7 @@ public struct LevelerRootView: View {
                     tagline: "Final mix → platform loudness",
                     accent: LevelerTheme.cyan,
                     suiteName: suiteName ?? CougarCalcBrand.suiteName,
+                    loungeLabels: mode == .lounge,
                     onShowNotices: {
                         showAbout = false
                         showNotices = true
@@ -486,7 +488,7 @@ public struct LevelerRootView: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                Button("CLOSE") { showAbout = false }
+                Button(LoungeFace.buttonTitle("CLOSE", lounge: mode == .lounge)) { showAbout = false }
                     .buttonStyle(LevelerPrimaryButtonStyle())
                     .keyboardShortcut(.cancelAction)
             }
@@ -510,13 +512,13 @@ public struct LevelerRootView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 HStack(spacing: 10) {
-                    Button("SHOW LGPL TEXT") { LAMENotice.openCopying() }
+                    Button(LoungeFace.buttonTitle("SHOW LGPL TEXT", lounge: mode == .lounge)) { LAMENotice.openCopying() }
                         .buttonStyle(.bordered)
                         .disabled(LAMENotice.copyingURL() == nil)
-                    Button("LAME WEBSITE") { LAMENotice.openWebsite() }
+                    Button(LoungeFace.buttonTitle("LAME WEBSITE", lounge: mode == .lounge)) { LAMENotice.openWebsite() }
                         .buttonStyle(.bordered)
                 }
-                Button("CLOSE") { showNotices = false }
+                Button(LoungeFace.buttonTitle("CLOSE", lounge: mode == .lounge)) { showNotices = false }
                     .buttonStyle(LevelerPrimaryButtonStyle())
                     .keyboardShortcut(.cancelAction)
             }
@@ -547,10 +549,6 @@ public struct LevelerRootView: View {
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(LevelerTheme.textPrimary)
-                Text("Pick one in TheValet. The original stays where it is.")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(LevelerTheme.textSecondary)
-                    .multilineTextAlignment(.center)
             }
             .padding(24)
         }
@@ -753,11 +751,11 @@ public struct LevelerRootView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(p.title)
                                         .font(.system(size: 11, weight: .bold, design: .rounded))
-                                        .foregroundStyle(session.preset.id == p.id ? LevelerTheme.bgBottom : LevelerTheme.cyan)
+                                        .foregroundStyle(session.preset.id == p.id && lounge == false ? LevelerTheme.bgBottom : LevelerTheme.cyan)
                                         .lineLimit(1)
                                     Text(p.subtitle)
                                         .font(.system(size: 9, weight: .medium, design: .rounded))
-                                        .foregroundStyle(session.preset.id == p.id ? LevelerTheme.bgBottom.opacity(0.75) : LevelerTheme.textSecondary)
+                                        .foregroundStyle(session.preset.id == p.id && lounge == false ? LevelerTheme.bgBottom.opacity(0.75) : LevelerTheme.textSecondary)
                                         .lineLimit(1)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -765,11 +763,14 @@ public struct LevelerRootView: View {
                                 .padding(.vertical, mode == .lounge ? 4 : 8)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(session.preset.id == p.id ? LevelerTheme.lime : LevelerTheme.panelRaised)
+                                        .fill(session.preset.id == p.id ? (lounge ? LoungeFace.selectionFill : LevelerTheme.lime) : LevelerTheme.panelRaised)
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(LevelerTheme.cyan.opacity(0.4), lineWidth: 1)
+                                        .stroke(
+                                            session.preset.id == p.id && lounge ? LoungeFace.selectionStroke : LevelerTheme.cyan.opacity(0.4),
+                                            lineWidth: 1
+                                        )
                                 )
                             }
                             .buttonStyle(.plain)
@@ -816,7 +817,7 @@ public struct LevelerRootView: View {
                             .disabled(session.isBusy)
                             .onChange(of: session.customTP) { _, _ in session.process() }
 
-                            Button("SAVE PRESET") { promptSavePreset() }
+                            Button(LoungeFace.buttonTitle("SAVE PRESET", lounge: lounge)) { promptSavePreset() }
                                 .buttonStyle(LevelerGhostButtonStyle())
                                 .help("Keep these LUFS / true-peak numbers in the Platform Target Level list")
                         }
@@ -1006,7 +1007,7 @@ public struct LevelerRootView: View {
                 .disabled(!session.canListenPost)
                 .help("PRE is the file you dropped. POST is the live maximizer (MUSIC LOUD) or the leveled file. Time stays put when you flip.")
 
-                Button("RE-LEVEL") { session.relevel() }
+                Button(LoungeFace.buttonTitle("RE-LEVEL", lounge: mode == .lounge)) { session.relevel() }
                     .buttonStyle(LevelerGhostButtonStyle())
                     .disabled(session.sourceURL == nil || session.isBusy || session.isMeasuring)
             }

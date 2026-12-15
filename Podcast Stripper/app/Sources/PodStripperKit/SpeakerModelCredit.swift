@@ -31,6 +31,7 @@ enum SpeakerModelCredit {
 struct AboutStripperView: View {
     var suiteName: String = SpeakerModelCredit.defaultSuiteName
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.kitLounge) private var kitLounge
 
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -64,7 +65,7 @@ struct AboutStripperView: View {
                 }
                 HStack {
                     Spacer()
-                    Button("DONE") { dismiss() }
+                    Button(LoungeFace.buttonTitle("DONE", lounge: kitLounge)) { dismiss() }
                         .buttonStyle(StripperPrimaryButtonStyle(compact: true))
                         .keyboardShortcut(.defaultAction)
                 }

@@ -15,6 +15,7 @@ struct LevelerOutputPanel: View {
     var fillsColumn: Bool = false
     /// Draws the save button under the result name (Lounge: Export to TheValet).
     var includesPrimaryButton: Bool = true
+    @Environment(\.kitLounge) private var kitLounge
 
     private var sourceRate: Double {
         session.sourceSampleRate > 0 ? session.sourceSampleRate : 48_000
@@ -135,8 +136,16 @@ struct LevelerOutputPanel: View {
             }
 
             if session.isBusy, session.renderFraction > 0 {
-                ProgressView(value: session.renderFraction)
-                    .tint(LevelerTheme.cyan)
+                if kitLounge {
+                    LoungeThinBar(
+                        fraction: session.renderFraction,
+                        percent: "\(Int((session.renderFraction * 100).rounded()))%",
+                        label: Color(red: 0.40, green: 0.86, blue: 0.58)
+                    )
+                } else {
+                    ProgressView(value: session.renderFraction)
+                        .tint(LevelerTheme.cyan)
+                }
                 Text(session.status)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(LevelerTheme.textSecondary)
@@ -183,14 +192,14 @@ struct LevelerOutputPanel: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .foregroundStyle(enabled ? (settings.container == container ? LevelerTheme.bgBottom : LevelerTheme.cyan) : LevelerTheme.textSecondary)
+            .foregroundStyle(chipForeground(selected: settings.container == container, enabled: enabled))
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(settings.container == container && enabled ? LevelerTheme.lime : LevelerTheme.panelRaised)
+                    .fill(chipFill(selected: settings.container == container, enabled: enabled))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(LevelerTheme.cyan.opacity(enabled ? 0.4 : 0.15), lineWidth: 1)
+                    .stroke(chipStroke(selected: settings.container == container, enabled: enabled), lineWidth: 1)
             )
             .opacity(enabled ? 1 : 0.55)
         }
@@ -222,20 +231,38 @@ struct LevelerOutputPanel: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .foregroundStyle(enabled ? (selected ? LevelerTheme.bgBottom : LevelerTheme.cyan) : LevelerTheme.textSecondary)
+            .foregroundStyle(chipForeground(selected: selected, enabled: enabled))
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(selected && enabled ? LevelerTheme.lime : LevelerTheme.panelRaised)
+                    .fill(chipFill(selected: selected, enabled: enabled))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(LevelerTheme.cyan.opacity(enabled ? 0.4 : 0.15), lineWidth: 1)
+                    .stroke(chipStroke(selected: selected, enabled: enabled), lineWidth: 1)
             )
             .opacity(enabled ? 1 : 0.4)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityIdentifier(identifier)
+    }
+
+    private func chipFill(selected: Bool, enabled: Bool) -> Color {
+        if kitLounge {
+            return selected && enabled ? LoungeFace.selectionFill : LevelerTheme.panelRaised
+        }
+        return selected && enabled ? LevelerTheme.lime : LevelerTheme.panelRaised
+    }
+
+    private func chipStroke(selected: Bool, enabled: Bool) -> Color {
+        if kitLounge, selected, enabled { return LoungeFace.selectionStroke }
+        return LevelerTheme.cyan.opacity(enabled ? 0.4 : 0.15)
+    }
+
+    private func chipForeground(selected: Bool, enabled: Bool) -> Color {
+        if enabled == false { return LevelerTheme.textSecondary }
+        if kitLounge { return LevelerTheme.cyan }
+        return selected ? LevelerTheme.bgBottom : LevelerTheme.cyan
     }
 
     private func resultNameBinding(_ source: Binding<String>) -> Binding<String> {

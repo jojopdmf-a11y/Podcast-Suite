@@ -88,6 +88,7 @@ struct MixerExportSheet: View {
     var confirmTitle: String = "EXPORT"
     var onCancel: () -> Void
     var onExport: () -> Void
+    @Environment(\.kitLounge) private var kitLounge
 
     private var canExport: Bool {
         items.contains(where: \.enabled) && folder != nil
@@ -209,7 +210,7 @@ struct MixerExportSheet: View {
                             .truncationMode(.middle)
                     }
                     Spacer(minLength: 8)
-                    Button("CHOOSE FOLDER…") { pickFolder() }
+                    Button(LoungeFace.buttonTitle("CHOOSE FOLDER…", lounge: kitLounge)) { pickFolder() }
                         .buttonStyle(MixerGhostButtonStyle())
                 }
             } else {
@@ -219,11 +220,11 @@ struct MixerExportSheet: View {
             }
 
             HStack {
-                Button("CANCEL") { onCancel() }
+                Button(LoungeFace.buttonTitle("CANCEL", lounge: kitLounge)) { onCancel() }
                     .buttonStyle(MixerGhostButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(confirmTitle) { onExport() }
+                Button(LoungeFace.buttonTitle(confirmTitle, lounge: kitLounge)) { onExport() }
                     .buttonStyle(MixerPrimaryButtonStyle())
                     .disabled(!canExport)
                     .keyboardShortcut(.defaultAction)

@@ -30,16 +30,16 @@ private struct LoungeButtonBody: View {
 
     var body: some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
             .foregroundStyle(prominent ? Color(red: 0.03, green: 0.08, blue: 0.10) : LoungeTheme.cyan)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, LoungeFace.buttonHorizontalPadding)
+            .padding(.vertical, LoungeFace.buttonVerticalPadding)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .fill(prominent ? LoungeTheme.cyan : Color.white.opacity(0.03))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .stroke(LoungeTheme.cyan.opacity(prominent ? 0 : 0.75), lineWidth: 1)
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
@@ -48,7 +48,7 @@ private struct LoungeButtonBody: View {
 
 struct LoungePanel: ViewModifier {
     var stroke: Color = LoungeTheme.cyan.opacity(0.55)
-    var radius: CGFloat = 14
+    var radius: CGFloat = LoungeFace.panelCornerRadius
 
     func body(content: Content) -> some View {
         content
@@ -64,7 +64,7 @@ struct LoungePanel: ViewModifier {
 }
 
 extension View {
-    func loungePanel(stroke: Color = LoungeTheme.cyan.opacity(0.55), radius: CGFloat = 14) -> some View {
+    func loungePanel(stroke: Color = LoungeTheme.cyan.opacity(0.55), radius: CGFloat = LoungeFace.panelCornerRadius) -> some View {
         modifier(LoungePanel(stroke: stroke, radius: radius))
     }
 }

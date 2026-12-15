@@ -47,11 +47,33 @@ struct GlowBorder: ViewModifier {
 
 extension View {
     func stripperPanel(cornerRadius: CGFloat = 14, glow: Bool = false) -> some View {
-        self
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(StripperTheme.panel)
-            )
-            .modifier(GlowBorder(color: StripperTheme.cyan.opacity(glow ? 1 : 0.35), cornerRadius: cornerRadius, glow: glow))
+        modifier(StripperPanelModifier(cornerRadius: cornerRadius, glow: glow))
+    }
+}
+
+private struct StripperPanelModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var glow: Bool
+    @Environment(\.kitLounge) private var lounge
+
+    func body(content: Content) -> some View {
+        if lounge {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: LoungeFace.panelCornerRadius, style: .continuous)
+                        .fill(LoungeFace.panelFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: LoungeFace.panelCornerRadius, style: .continuous)
+                        .stroke(LoungeFace.panelStroke, lineWidth: 1)
+                )
+        } else {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(StripperTheme.panel)
+                )
+                .modifier(GlowBorder(color: StripperTheme.cyan.opacity(glow ? 1 : 0.35), cornerRadius: cornerRadius, glow: glow))
+        }
     }
 }

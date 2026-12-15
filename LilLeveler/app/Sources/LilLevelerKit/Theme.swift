@@ -108,43 +108,110 @@ public enum LevelerWindowFit {
 
 extension View {
     func levelerPanel(cornerRadius: CGFloat = 12, glow: Bool = false) -> some View {
-        self
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(LevelerTheme.panel)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(LevelerTheme.cyan.opacity(glow ? 0.9 : 0.35), lineWidth: 1.1)
-                    .shadow(color: glow ? LevelerTheme.cyan.opacity(0.4) : .clear, radius: glow ? 8 : 0)
-            )
+        modifier(LevelerPanelModifier(cornerRadius: cornerRadius, glow: glow))
+    }
+}
+
+private struct LevelerPanelModifier: ViewModifier {
+    var cornerRadius: CGFloat
+    var glow: Bool
+    @Environment(\.kitLounge) private var lounge
+
+    func body(content: Content) -> some View {
+        if lounge {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: LoungeFace.panelCornerRadius, style: .continuous)
+                        .fill(LoungeFace.panelFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: LoungeFace.panelCornerRadius, style: .continuous)
+                        .stroke(LoungeFace.panelStroke, lineWidth: 1)
+                )
+        } else {
+            content
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(LevelerTheme.panel)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(LevelerTheme.cyan.opacity(glow ? 0.9 : 0.35), lineWidth: 1.1)
+                        .shadow(color: glow ? LevelerTheme.cyan.opacity(0.4) : .clear, radius: glow ? 8 : 0)
+                )
+        }
     }
 }
 
 struct LevelerPrimaryButtonStyle: ButtonStyle {
+    var lounge: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+        LevelerPrimaryFace(configuration: configuration, forcedLounge: lounge)
+    }
+}
+
+private struct LevelerPrimaryFace: View {
+    let configuration: ButtonStyleConfiguration
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : 16)
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : 10)
             .foregroundStyle(LevelerTheme.bgBottom)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .fill(configuration.isPressed ? LevelerTheme.lime : LevelerTheme.cyan)
                     .shadow(color: LevelerTheme.cyan.opacity(0.45), radius: configuration.isPressed ? 3 : 8)
             )
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+        }
     }
 }
 
 struct LevelerGhostButtonStyle: ButtonStyle {
+    var lounge: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+        LevelerGhostFace(configuration: configuration, forcedLounge: lounge)
+    }
+}
+
+private struct LevelerGhostFace: View {
+    let configuration: ButtonStyleConfiguration
+    let forcedLounge: Bool
+    @Environment(\.kitLounge) private var kitLounge
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var lounge: Bool { forcedLounge || kitLounge }
+
+    var body: some View {
+        let face = configuration.label
+            .padding(.horizontal, lounge ? LoungeFace.buttonHorizontalPadding : 10)
+            .padding(.vertical, lounge ? LoungeFace.buttonVerticalPadding : 7)
             .foregroundStyle(configuration.isPressed ? LevelerTheme.lime : LevelerTheme.cyan)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LevelerTheme.panelRaised))
+            .background(
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
+                    .fill(LevelerTheme.panelRaised)
+            )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: LoungeFace.buttonCornerRadius, style: .continuous)
                     .stroke(LevelerTheme.cyan.opacity(0.45), lineWidth: 1)
             )
+        if lounge {
+            face
+                .font(.system(size: LoungeFace.buttonFontSize, weight: .semibold))
+                .opacity(isEnabled ? (configuration.isPressed ? 0.72 : 1) : 0.35)
+        } else {
+            face
+        }
     }
 }

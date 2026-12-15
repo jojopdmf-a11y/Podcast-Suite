@@ -121,7 +121,7 @@ struct StripperWorkspaceView: View {
         }
         model.inputURL = url
         model.inputTitle = asset.displayName
-        model.inputDetail = asset.relativePath
+        model.inputDetail = ""
     }
 
     private func revealSampleNamingIfAsked() {

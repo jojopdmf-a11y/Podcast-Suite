@@ -45,6 +45,8 @@ struct AboutSupportPanel: View {
     var tagline: String
     var accent: Color
     var suiteName: String = CougarCalcBrand.suiteName
+    /// Title Case on the link buttons. The system bordered style stays.
+    var loungeLabels: Bool = false
     var onShowNotices: () -> Void = {}
 
     private var badgeLetter: String {
@@ -95,31 +97,31 @@ struct AboutSupportPanel: View {
             }
 
             HStack(spacing: 10) {
-                Button("EMAIL SUPPORT") {
+                Button(LoungeFace.buttonTitle("EMAIL SUPPORT", lounge: loungeLabels)) {
                     NSWorkspace.shared.open(CougarCalcBrand.supportMailto)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(accent)
 
-                Button("WEBSITE") {
+                Button(LoungeFace.buttonTitle("WEBSITE", lounge: loungeLabels)) {
                     NSWorkspace.shared.open(CougarCalcBrand.websiteURL)
                 }
                 .buttonStyle(.bordered)
             }
 
             HStack(spacing: 10) {
-                Button("PRIVACY") {
+                Button(LoungeFace.buttonTitle("PRIVACY", lounge: loungeLabels)) {
                     NSWorkspace.shared.open(CougarCalcBrand.privacyURL)
                 }
                 .buttonStyle(.bordered)
 
-                Button("TERMS") {
+                Button(LoungeFace.buttonTitle("TERMS", lounge: loungeLabels)) {
                     NSWorkspace.shared.open(CougarCalcBrand.termsURL)
                 }
                 .buttonStyle(.bordered)
             }
 
-            Button("THIRD-PARTY NOTICES") {
+            Button(LoungeFace.buttonTitle("THIRD-PARTY NOTICES", lounge: loungeLabels)) {
                 onShowNotices()
             }
             .buttonStyle(.bordered)
