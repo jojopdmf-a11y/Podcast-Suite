@@ -21,3 +21,60 @@ public enum StripperLeaveCopy {
         inStripper && trackCount > 0
     }
 }
+
+/// What one button does to the pending leave. Add continues only when the add itself succeeds.
+public struct StripperLeavePlan: Equatable, Sendable {
+    public var proceed: Bool
+    public var addTracks: Bool
+    public var discardTracks: Bool
+
+    public init(proceed: Bool, addTracks: Bool, discardTracks: Bool) {
+        self.proceed = proceed
+        self.addTracks = addTracks
+        self.discardTracks = discardTracks
+    }
+}
+
+public enum StripperLeave {
+    public static func plan(for choice: StripperLeaveChoice) -> StripperLeavePlan {
+        switch choice {
+        case .cancel:
+            return StripperLeavePlan(proceed: false, addTracks: false, discardTracks: false)
+        case .leaveWithoutAdding:
+            return StripperLeavePlan(proceed: true, addTracks: false, discardTracks: true)
+        case .addThenLeave:
+            return StripperLeavePlan(proceed: true, addTracks: true, discardTracks: false)
+        }
+    }
+
+    /// Runs the plan once. A failed add does not discard and does not continue.
+    public static func apply(
+        _ plan: StripperLeavePlan,
+        add: () -> Bool,
+        discard: () -> Void
+    ) -> Bool {
+        if plan.addTracks {
+            return add() && plan.proceed
+        }
+        if plan.discardTracks {
+            discard()
+            return plan.proceed
+        }
+        return false
+    }
+}
+
+/// Accepts one button. A second call is ignored so a double click cannot add and also discard.
+public struct StripperLeaveTicket: Equatable, Sendable {
+    public private(set) var choice: StripperLeaveChoice?
+    private var accepted = false
+
+    public init() {}
+
+    public mutating func resolve(_ choice: StripperLeaveChoice) -> StripperLeavePlan? {
+        guard accepted == false else { return nil }
+        accepted = true
+        self.choice = choice
+        return StripperLeave.plan(for: choice)
+    }
+}

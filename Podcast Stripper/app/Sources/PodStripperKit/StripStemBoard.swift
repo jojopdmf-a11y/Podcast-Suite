@@ -2,8 +2,27 @@ import AVFoundation
 import SwiftUI
 
 enum StripStemLayout {
-    /// The lounge drop zone stays this tall after a split, so the controls under it do not move down.
-    static let loungePanelHeight: CGFloat = 108
+    /// Thin source strip. The lanes share whatever height the drop zone was given.
+    static let sourceRowHeight: CGFloat = 22
+    /// A lane stays at least this tall. The panel's minimum is built from it.
+    static let minimumLaneHeight: CGFloat = 28
+    /// Vertical padding around the board inside the drop zone.
+    static let verticalInset: CGFloat = 12
+
+    /// Shortest lounge panel that can show a thin source row and one readable lane per stem.
+    static func minimumPanelHeight(laneCount: Int) -> CGFloat {
+        let count = CGFloat(max(laneCount, 1))
+        return verticalInset + sourceRowHeight + count * minimumLaneHeight
+    }
+
+    /// Source stays thin. Lanes split the rest evenly and the pieces add up to `innerHeight`.
+    static func rowHeights(innerHeight: CGFloat, laneCount: Int, showsSource: Bool) -> (source: CGFloat, lane: CGFloat) {
+        let inner = max(0, innerHeight)
+        guard laneCount > 0 else { return (inner, 0) }
+        let source = showsSource ? min(sourceRowHeight, inner) : 0
+        let lane = (inner - source) / CGFloat(laneCount)
+        return (source, lane)
+    }
 }
 
 enum StripPlayhead {
@@ -133,8 +152,13 @@ struct StripStemBoard: View {
     var body: some View {
         let urls = loadURLs
         GeometryReader { geo in
-            let sourceHeight: CGFloat = lanes.isEmpty ? geo.size.height : 18
-            let laneHeight = lanes.isEmpty ? 0 : max(14, (geo.size.height - sourceHeight) / CGFloat(lanes.count))
+            let rows = StripStemLayout.rowHeights(
+                innerHeight: geo.size.height,
+                laneCount: lanes.count,
+                showsSource: sourceURL != nil
+            )
+            let sourceHeight = rows.source
+            let laneHeight = rows.lane
             let timeline = timelineDuration
             HStack(spacing: 6) {
                 VStack(spacing: 0) {

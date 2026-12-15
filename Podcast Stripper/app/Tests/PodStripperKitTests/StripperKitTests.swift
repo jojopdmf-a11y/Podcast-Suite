@@ -1,5 +1,7 @@
+import AppKit
 import AVFoundation
 import Foundation
+import SwiftUI
 import Testing
 @testable import PodStripperKit
 
@@ -50,6 +52,39 @@ import Testing
     #expect(EngineRunner.formatElapsed(0) == "0s")
     #expect(EngineRunner.formatElapsed(75) == "1m 15s")
     #expect(EngineRunner.formatElapsed(3661) == "1h 1m 01s")
+}
+
+@Test func stemRowsFillThePanelAndGrowWithIt() {
+    let floor = StripStemLayout.minimumPanelHeight(laneCount: 3)
+    #expect(floor > 100)
+    let inner = floor - StripStemLayout.verticalInset
+    let atFloor = StripStemLayout.rowHeights(innerHeight: inner, laneCount: 3, showsSource: true)
+    #expect(atFloor.lane + 0.01 >= StripStemLayout.minimumLaneHeight)
+    #expect(abs(atFloor.source + atFloor.lane * 3 - inner) < 0.01)
+
+    let tall = StripStemLayout.rowHeights(innerHeight: 420, laneCount: 3, showsSource: true)
+    #expect(tall.source == StripStemLayout.sourceRowHeight)
+    #expect(tall.lane > atFloor.lane + 40)
+    #expect(abs(tall.source + tall.lane * 3 - 420) < 0.01)
+
+    let shorterWindow = StripStemLayout.rowHeights(innerHeight: 240, laneCount: 3, showsSource: true)
+    #expect(shorterWindow.lane > StripStemLayout.minimumLaneHeight)
+    #expect(shorterWindow.lane < tall.lane)
+}
+
+@Test @MainActor func stemPanelKeepsTheDropZoneSlotWhenTheWindowChanges() {
+    let short = measureDropZone(height: 760, stems: false)
+    let tall = measureDropZone(height: 960, stems: false)
+    let shortStems = measureDropZone(height: 760, stems: true)
+    let tallStems = measureDropZone(height: 960, stems: true)
+    #expect(short > 200)
+    #expect(tall > short + 80)
+    #expect(shortStems > 180)
+    #expect(tallStems > shortStems + 80)
+    // The naming card takes some of the slot. The panel must not collapse to a thin strip.
+    #expect(shortStems > short * 0.45)
+    #expect(shortStems < short)
+    #expect(tallStems < tall)
 }
 
 @Test func playheadFractionClampsAndSeekMapsAcrossTheWaveform() {
@@ -150,6 +185,50 @@ private func silentWAV(frames: Int, rate: Int) -> Data {
     bytes.replaceSubrange(34..<36, with: uint16(UInt16(bits)))
     bytes.replaceSubrange(40..<44, with: uint32(UInt32(dataBytes)))
     return bytes
+}
+
+@MainActor
+private func measureDropZone(height: CGFloat, stems: Bool) -> CGFloat {
+    let model = StripperLoungeModel(chrome: .lounge, suiteName: "PodParlor")
+    model.inputURL = URL(fileURLWithPath: "/tmp/Macro Short.wav")
+    model.inputTitle = "Macro Short.wav"
+    model.inputDetail = "File selected in TheValet"
+    model.previewToggle = { _ in }
+    model.isPreviewing = { _ in false }
+    model.previewPlayhead = { 0 }
+    if stems {
+        model.namingVisible = true
+        model.namingRows = ["Speaker 1", "Speaker 2", "Music & SFX"].map { role in
+            StripperEditableTrack(
+                id: role,
+                sourceURL: URL(fileURLWithPath: "/tmp/\(role).wav"),
+                roleLabel: role,
+                displayName: role
+            )
+        }
+    }
+    let host = NSHostingView(rootView: StripperRootView(model: model).frame(width: 980, height: height))
+    host.frame = NSRect(x: 0, y: 0, width: 980, height: height)
+    let window = NSWindow(
+        contentRect: host.frame,
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    host.layoutSubtreeIfNeeded()
+    return findSlot(in: host)?.frame.height ?? -1
+}
+
+@MainActor
+private func findSlot(in view: NSView) -> NSView? {
+    if view.identifier?.rawValue == "stripper.dropZone.slot" { return view }
+    for child in view.subviews {
+        if let found = findSlot(in: child) { return found }
+    }
+    return nil
 }
 
 private func uint16(_ value: UInt16) -> Data {

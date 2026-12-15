@@ -622,20 +622,13 @@ final class ProjectSession: ObservableObject {
         promptingStripperLeave = true
         defer { promptingStripperLeave = false }
         let choice = askUnaddedStripperLeave(pending)
-        switch choice {
-        case .cancel:
-            return false
-        case .leaveWithoutAdding:
+        var ticket = StripperLeaveTicket()
+        guard let plan = ticket.resolve(choice) else { return false }
+        let proceed = StripperLeave.apply(plan, add: pending.add, discard: pending.discard)
+        if proceed {
             unaddedStripperSplit = nil
-            pending.discard()
-            return true
-        case .addThenLeave:
-            let added = pending.add()
-            if added {
-                unaddedStripperSplit = nil
-            }
-            return added
         }
+        return proceed
     }
 
     private func askUnaddedStripperLeave(_ pending: PendingStripperSplit) -> StripperLeaveChoice {

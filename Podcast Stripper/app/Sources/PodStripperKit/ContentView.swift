@@ -17,6 +17,17 @@ public struct StripperRootView: View {
         lounge && model.namingVisible && model.namingRows.isEmpty == false
     }
 
+    /// Before a split the lounge zone only has a floor and grows with the window.
+    /// After a split the floor is high enough for a thin source row and readable lanes.
+    /// The zone still grows with the window; the stem board cannot pull it shorter.
+    private var dropZoneMinHeight: CGFloat {
+        if lounge == false { return 168 }
+        if showingStemLanes {
+            return StripStemLayout.minimumPanelHeight(laneCount: model.namingRows.count)
+        }
+        return 64
+    }
+
     private var activeInput: URL? {
         lounge ? model.inputURL : inputFile
     }
@@ -196,6 +207,7 @@ public struct StripperRootView: View {
                 )
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
             VStack(spacing: 10) {
                 Image(systemName: "waveform")
@@ -250,8 +262,11 @@ public struct StripperRootView: View {
             .padding(20)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: lounge ? 64 : 168)
-        .frame(height: showingStemLanes ? StripStemLayout.loungePanelHeight : nil)
+        .frame(maxWidth: .infinity, minHeight: dropZoneMinHeight)
+        .layoutPriority(showingStemLanes ? 1 : 0)
+        .background {
+            DropZoneSlotMarker().allowsHitTesting(false)
+        }
         .modifier(StripDropOpenModifier(enabled: showingStemLanes == false) {
             guard model.sourceLocked == false, runner.isRunning == false else { return }
             pickInput()
@@ -825,6 +840,17 @@ public struct StripperRootView: View {
             outputFolder = URL(fileURLWithPath: path)
         }
     }
+}
+
+/// Invisible stand-in for the drop zone's frame. Tests read it. It does not draw or take clicks.
+struct DropZoneSlotMarker: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier("stripper.dropZone.slot")
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 private struct StripDropOpenModifier: ViewModifier {

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import PodLounge
@@ -194,6 +195,63 @@ import Testing
     #expect(ValetColumns.length == 52)
     #expect(AssetKind.original.label == "Original")
     #expect(AssetKind.result.label.count <= AssetKind.original.label.count)
+}
+
+@Test func leaveChoiceResolvesOnceAndContinuesOrCancels() {
+    func run(_ choice: StripperLeaveChoice, adds: inout Int, discards: inout Int) -> Bool {
+        var ticket = StripperLeaveTicket()
+        guard let plan = ticket.resolve(choice) else { return false }
+        let proceeded = StripperLeave.apply(plan) {
+            adds += 1
+            return true
+        } discard: {
+            discards += 1
+        }
+        #expect(ticket.resolve(choice) == nil)
+        #expect(ticket.choice == choice)
+        return proceeded
+    }
+
+    var adds = 0
+    var discards = 0
+    #expect(run(.addThenLeave, adds: &adds, discards: &discards))
+    #expect(adds == 1)
+    #expect(discards == 0)
+
+    #expect(run(.leaveWithoutAdding, adds: &adds, discards: &discards))
+    #expect(adds == 1)
+    #expect(discards == 1)
+
+    #expect(run(.cancel, adds: &adds, discards: &discards) == false)
+    #expect(adds == 1)
+    #expect(discards == 1)
+
+    var failed = StripperLeaveTicket()
+    let plan = failed.resolve(.addThenLeave)
+    let stayed = StripperLeave.apply(plan!) {
+        false
+    } discard: {
+        discards += 1
+    }
+    #expect(stayed == false)
+    #expect(discards == 1)
+    #expect(failed.resolve(.leaveWithoutAdding) == nil)
+}
+
+@Test @MainActor func leaveAlertMapsReturnToAddAndEscapeToCancel() {
+    let alert = StripperLeavePrompt.makeAlert(sourceName: "Macro Short.wav", trackCount: 3)
+    #expect(alert.messageText == StripperLeaveCopy.title)
+    #expect(alert.informativeText.contains("Macro Short.wav"))
+    #expect(alert.informativeText.contains("3 tracks"))
+    #expect(alert.buttons.map(\.title) == ["Add to TheValet", "Cancel", "Leave Without Adding"])
+    #expect(alert.buttons[0].keyEquivalent == "\r")
+    #expect(alert.buttons[1].keyEquivalent == "\u{1b}")
+    #expect(alert.buttons[2].keyEquivalent == "")
+    #expect(StripperLeavePrompt.choice(for: .alertFirstButtonReturn) == .addThenLeave)
+    #expect(StripperLeavePrompt.choice(for: .alertSecondButtonReturn) == .cancel)
+    #expect(StripperLeavePrompt.choice(for: .alertThirdButtonReturn) == .leaveWithoutAdding)
+    #expect(StripperLeavePrompt.choice(for: .cancel) == .cancel)
+    #expect(StripperLeavePrompt.choice(for: .abort) == .cancel)
 }
 
 @Test @MainActor func unaddedSplitLeaveCanCancelAddOrDiscard() {
