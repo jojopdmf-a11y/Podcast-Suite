@@ -447,7 +447,14 @@ private func loungeStemPanel(width: CGFloat, height: CGFloat, lanes: Int) -> Lou
     )
     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
     let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    // isReleasedWhenClosed defaults to true. Closing while that is set releases the
+    // window out from under ARC and crashes a later test when the pool drains.
+    window.isReleasedWhenClosed = false
     window.contentView = host
+    defer {
+        window.contentView = nil
+        window.close()
+    }
     host.layoutSubtreeIfNeeded()
     RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     host.layoutSubtreeIfNeeded()

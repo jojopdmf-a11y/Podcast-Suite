@@ -81,7 +81,14 @@ import Testing
         backing: .buffered,
         defer: false
     )
+    // isReleasedWhenClosed defaults to true, so close() would release the window
+    // and ARC would release it again. Turn that off, then close once at the end.
+    window.isReleasedWhenClosed = false
     window.contentView = host
+    defer {
+        window.contentView = nil
+        window.close()
+    }
     window.makeFirstResponder(field)
     DeckTextFocus.resign(in: window)
     #expect(window.firstResponder !== field)
@@ -322,7 +329,14 @@ import Testing
         backing: .buffered,
         defer: false
     )
+    // isReleasedWhenClosed defaults to true, so close() would release the window
+    // and ARC would release it again. Turn that off, then close once at the end.
+    window.isReleasedWhenClosed = false
     window.contentView = host
+    defer {
+        window.contentView = nil
+        window.close()
+    }
     host.layoutSubtreeIfNeeded()
     let measured = host.fittingSize.height
     let allowed = ChannelStripBayFloor.lounge - ChannelStripBayFloor.clusterPadding
@@ -356,7 +370,14 @@ import Testing
         backing: .buffered,
         defer: false
     )
+    // isReleasedWhenClosed defaults to true, so close() would release the window
+    // and ARC would release it again. Turn that off, then close once at the end.
+    window.isReleasedWhenClosed = false
     window.contentView = host
+    defer {
+        window.contentView = nil
+        window.close()
+    }
     host.layoutSubtreeIfNeeded()
     let measured = host.fittingSize.height
     let allowed = compact - ChannelStripBayFloor.clusterPadding
