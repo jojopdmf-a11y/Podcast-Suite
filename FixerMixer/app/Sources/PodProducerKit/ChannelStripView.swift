@@ -157,6 +157,9 @@ struct VerticalFader: View {
     var trackHeight: CGFloat? = nil
     /// Recessed slot, dB ticks, machined cap. Master leaves this off.
     var stripChrome: Bool = false
+    /// Once when a drag or a double-click starts. Strips use this to select.
+    var onEdit: (() -> Void)? = nil
+    @State private var editStarted = false
 
     /// Cap-center travel never goes below this. Slot height is travel plus the cap.
     static let minTravel: CGFloat = 90
@@ -265,6 +268,10 @@ struct VerticalFader: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { g in
+                    if editStarted == false {
+                        editStarted = true
+                        onEdit?()
+                    }
                     let y = min(trackHeight, max(0, g.location.y))
                     let travel = trackHeight - Self.capHeight
                     let n = 1 - ((y - Self.capHeight / 2) / max(travel, 1))
@@ -272,8 +279,12 @@ struct VerticalFader: View {
                     let span = range.upperBound - range.lowerBound
                     valueDb = range.lowerBound + clamped * span
                 }
+                .onEnded { _ in
+                    editStarted = false
+                }
         )
         .onTapGesture(count: 2) {
+            onEdit?()
             valueDb = defaultValue
         }
         .help("Double-click to zero")
@@ -548,6 +559,8 @@ private struct CenterOutPanSlider: View {
     @Binding var pan: Float
 
     var trackHeight: CGFloat = 16
+    var onEdit: () -> Void = {}
+    @State private var editStarted = false
 
     private var panReadout: Int {
         Int((pan * 50).rounded())
@@ -631,12 +644,22 @@ private struct CenterOutPanSlider: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { g in
+                            if editStarted == false {
+                                editStarted = true
+                                onEdit()
+                            }
                             let x = min(w - thumbW / 2, max(thumbW / 2, g.location.x))
                             let n = (x - thumbW / 2) / travel
                             pan = Float(min(1, max(-1, n * 2 - 1)))
                         }
+                        .onEnded { _ in
+                            editStarted = false
+                        }
                 )
-                .onTapGesture(count: 2) { pan = 0 }
+                .onTapGesture(count: 2) {
+                    onEdit()
+                    pan = 0
+                }
             }
             .frame(height: trackHeight)
         }
@@ -682,9 +705,11 @@ struct BypassToggle: View {
     @Binding var bypass: Bool
     /// Shorter pill for the DSP cards. Strips keep the full 26 pt control.
     var compact: Bool = false
+    var onToggle: (() -> Void)? = nil
 
     var body: some View {
         Button {
+            onToggle?()
             bypass.toggle()
         } label: {
             Text(bypass ? "BYP" : "ON")
@@ -702,6 +727,24 @@ struct BypassToggle: View {
         }
         .buttonStyle(.plain)
         .help(bypass ? "Bypassed — click to engage" : "Engaged — click to bypass")
+    }
+}
+
+private struct StripHitMarker: NSViewRepresentable {
+    var identifier: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        nsView.identifier = NSUserInterfaceItemIdentifier(identifier)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
     }
 }
 
@@ -826,11 +869,13 @@ private struct NoiseReductionStripControl: View {
     @Binding var enabled: Bool
     @Binding var position: Float
     var progress: Double?
+    var onInteract: () -> Void = {}
     @State private var showStrength = false
 
     var body: some View {
         HStack(spacing: 2) {
             Button {
+                onInteract()
                 enabled.toggle()
                 if enabled { showStrength = true }
             } label: {
@@ -854,12 +899,17 @@ private struct NoiseReductionStripControl: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("decks.nr")
+            .background {
+                StripHitMarker(identifier: "decks.nr.slot")
+                    .allowsHitTesting(false)
+            }
             .help(enabled
                   ? "Noise reduction is on. Click to hear the original. The cleaned copy stays."
                   : "Noise reduction is off. Click to clean this voice.")
 
             if enabled {
                 Button {
+                    onInteract()
                     showStrength = true
                 } label: {
                     Image(systemName: "slider.horizontal.3")
@@ -900,9 +950,11 @@ private struct NoiseReductionStripControl: View {
 
 private struct StripBypassPill: View {
     @Binding var bypass: Bool
+    var onToggle: () -> Void = {}
 
     var body: some View {
         Button {
+            onToggle()
             bypass.toggle()
         } label: {
             DSPBevelPillLabel(
@@ -928,7 +980,7 @@ private struct FXRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            StripBypassPill(bypass: $bypass)
+            StripBypassPill(bypass: $bypass, onToggle: onSelect)
             FXChipButton(title: title, active: active && !bypass, bypassed: bypass, action: onSelect)
             if reorderable {
                 Image(systemName: "line.3.horizontal")
@@ -1034,17 +1086,18 @@ struct ChannelStripView: View {
                                     onChange()
                                 }
                             ),
-                            progress: noiseProgress
+                            progress: noiseProgress,
+                            onInteract: { selectFromPointer(.control) }
                         )
                     }
-                    SelectChannelButton(isSelected: isSelected, chrome: .bevel, action: onSelect)
-                        .help("Select this channel for the waveform timeline")
                 }
                 Text(channel.fileURL?.lastPathComponent ?? "— empty —")
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
                     .foregroundStyle(MixerTheme.textSecondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { selectFromPointer(.background) }
                 if !channel.isStereo {
                     inputRow
                 }
@@ -1059,6 +1112,8 @@ struct ChannelStripView: View {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .fill(MixerTheme.lime)
                         )
+                        .contentShape(Rectangle())
+                        .onTapGesture { selectFromPointer(.background) }
                         .help("Drag this strip onto another strip to change order")
                 }
             }
@@ -1066,7 +1121,7 @@ struct ChannelStripView: View {
             if !channel.isStereo {
                 // Global DSP bypass — speaker channels only
                 HStack(spacing: 4) {
-                    StripBypassPill(bypass: $channel.dspBypass)
+                    StripBypassPill(bypass: $channel.dspBypass, onToggle: { selectFromPointer(.control) })
                     Text("DSP")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
                         .tracking(0.6)
@@ -1075,6 +1130,8 @@ struct ChannelStripView: View {
                         .padding(.vertical, 6)
                         .background { StripRecessedPlate(active: false, bypassed: channel.dspBypass) }
                         .opacity(channel.dspBypass ? 0.55 : 1)
+                        .contentShape(Rectangle())
+                        .onTapGesture { selectFromPointer(.background) }
                 }
                 .help("Bypass all EQ / FX on this channel (fader & pan still active)")
             }
@@ -1086,7 +1143,7 @@ struct ChannelStripView: View {
                         title: slot.title,
                         active: isSlotActive(slot),
                         bypass: bypassBinding(for: slot),
-                        onSelect: onSelect,
+                        onSelect: { selectFromPointer(.control) },
                         isDropTarget: dropTargetSlot == slot,
                         reorderable: canReorderDSP
                     )
@@ -1121,6 +1178,8 @@ struct ChannelStripView: View {
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(MixerTheme.cyanDim)
                         .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture { selectFromPointer(.background) }
                 }
             }
             .opacity(fxDimmed ? 0.4 : 1)
@@ -1131,6 +1190,8 @@ struct ChannelStripView: View {
             } else {
                 Color.clear
                     .frame(height: activeLinkGap)
+                    .contentShape(Rectangle())
+                    .onTapGesture { selectFromPointer(.background) }
                     .background {
                         GeometryReader { geo in
                             Color.clear.preference(
@@ -1145,6 +1206,7 @@ struct ChannelStripView: View {
                 Toggle(isOn: Binding(
                     get: { channel.includeInAutoMix },
                     set: {
+                        selectFromPointer(.control)
                         channel.includeInAutoMix = $0
                         onChange()
                     }
@@ -1169,6 +1231,7 @@ struct ChannelStripView: View {
                     kind: .mute,
                     help: "Mutes the whole strip. Linked monos share mute. To punch a cough, select this strip and Shift-drag on the waveform."
                 ) {
+                    selectFromPointer(.control)
                     channel.mute.toggle()
                     onChange()
                 }
@@ -1178,6 +1241,7 @@ struct ChannelStripView: View {
                     kind: .solo,
                     help: "Hear this strip alone. Turn SOLO on more than one to hear those together. MUTE still silences a strip."
                 ) {
+                    selectFromPointer(.control)
                     channel.solo.toggle()
                     onChange()
                 }
@@ -1191,11 +1255,15 @@ struct ChannelStripView: View {
                         onChange()
                     }
                 ),
-                trackHeight: compactVertical ? 14 : 16
+                trackHeight: compactVertical ? 14 : 16,
+                onEdit: { selectFromPointer(.control) }
             )
 
             if canRemove {
-                Button(LoungeFace.buttonTitle("REMOVE", lounge: kitLounge)) { confirmRemove = true }
+                Button(LoungeFace.buttonTitle("REMOVE", lounge: kitLounge)) {
+                    selectFromPointer(.control)
+                    confirmRemove = true
+                }
                     .buttonStyle(.plain)
                     .font(.system(size: 8, weight: .bold, design: .rounded))
                     .foregroundStyle(MixerTheme.danger)
@@ -1256,6 +1324,15 @@ struct ChannelStripView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(stripOutlineColor, lineWidth: stripOutlineWidth)
                 .shadow(color: stripOutlineGlow, radius: (isReorderDropTarget || isSelected) ? 6 : 0)
+                .allowsHitTesting(false)
+        )
+        .background {
+            StripHitMarker(identifier: "decks.strip.hit")
+                .allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            TapGesture().onEnded { selectFromPointer(.background) }
         )
         .modifier(
             StripReorderDrag(
@@ -1271,6 +1348,10 @@ struct ChannelStripView: View {
             )
         )
         .onChange(of: channel) { _, _ in onChange() }
+    }
+
+    private func selectFromPointer(_ hit: DeckStripSelection.Hit) {
+        DeckStripSelection.apply(hit) { onSelect() }
     }
 
     /// Travel plus the fixed readout and caption. Grows and shrinks with the bay.
@@ -1300,14 +1381,25 @@ struct ChannelStripView: View {
         return VStack(spacing: 2) {
             HStack(alignment: .top, spacing: 6) {
                 LevelMeter(level: channel.prePeak, label: "IN", barHeight: track, stripChrome: true)
-                VerticalFader(valueDb: faderDb, autoDriven: false, trackHeight: track, stripChrome: true)
+                    .onTapGesture { selectFromPointer(.background) }
+                VerticalFader(
+                    valueDb: faderDb,
+                    autoDriven: false,
+                    trackHeight: track,
+                    stripChrome: true,
+                    onEdit: { selectFromPointer(.faderDrag) }
+                )
                 LevelMeter(level: channel.postPeak, label: "OUT", barHeight: track, stripChrome: true)
+                    .onTapGesture { selectFromPointer(.background) }
             }
             if autoDriven, let g = autoGainDb {
                 Text(String(format: "%+.1f", g))
                     .font(.system(size: 8, weight: .bold, design: .monospaced))
                     .foregroundStyle(MixerTheme.lime.opacity(0.9))
                     .frame(height: 12)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { selectFromPointer(.background) }
                     .help("Applied auto-mix / auto-duck gain (dB). Fader = baseline weighting.")
             }
         }
@@ -1319,6 +1411,8 @@ struct ChannelStripView: View {
                 .font(.system(size: 8, weight: .bold, design: .rounded))
                 .tracking(0.7)
                 .foregroundStyle(MixerTheme.cyanDim)
+                .contentShape(Rectangle())
+                .onTapGesture { selectFromPointer(.background) }
             inputPicker
                 .frame(maxWidth: .infinity)
                 .disabled(isRecording || hardwareInputChannels <= 0)
@@ -1339,6 +1433,7 @@ struct ChannelStripView: View {
         let current = channel.inputChannel
         return Menu {
             Button {
+                selectFromPointer(.control)
                 channel.inputChannel = nil
             } label: {
                 if current == nil {
@@ -1350,6 +1445,7 @@ struct ChannelStripView: View {
             if hardwareInputChannels > 0 {
                 ForEach(1...hardwareInputChannels, id: \.self) { n in
                     Button {
+                        selectFromPointer(.control)
                         channel.inputChannel = MixerHardwareInput.channelIndex(forInputNumber: n)
                     } label: {
                         if current == n - 1 {
@@ -1434,6 +1530,7 @@ struct ChannelStripView: View {
                     isRenaming = true
                     DispatchQueue.main.async { nameFieldFocused = true }
                 }
+                .simultaneousGesture(TapGesture().onEnded { selectFromPointer(.background) })
         }
     }
 
@@ -1703,7 +1800,7 @@ struct TimelineWaveformView: View {
                 }
             }
             .frame(height: 88)
-            .help("Click to seek · SEL a strip first · Shift-drag to silence that span (show stays this long) · Option-drag to clear · pinch or scroll up/down to zoom · swipe left/right to move when zoomed · RESET shows the whole file")
+            .help(DeckStatusCopy.waveformHelp)
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(MixerTheme.cyan.opacity(0.35), lineWidth: 1)

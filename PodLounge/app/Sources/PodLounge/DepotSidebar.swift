@@ -2,9 +2,18 @@ import PodLoungeCore
 import SwiftUI
 
 enum ValetColumns {
-    /// Wide enough for "Original" and the KIND header, and no wider. Length stays readable beside it.
-    static let kind: CGFloat = 58
-    static let length: CGFloat = 52
+    /// 10 pt semibold "Original" is about 40 pt. 42 leaves a little air and does not scale the word.
+    static let kind: CGFloat = 42
+    /// 11 pt monospaced "1:02:45" is 48 pt, and the LENGTH header is about 42. 50 fits both.
+    static let length: CGFloat = 50
+    /// Space between name, kind, and length. The header and the rows share it.
+    static let columnSpacing: CGFloat = 4
+    /// Play button, and the blank that lines the header up with that button.
+    static let leadingSlot: CGFloat = 22
+    /// Space between that slot and the name. The header and the rows share it.
+    static let leadingGap: CGFloat = 4
+    /// Inset so the header lines up with the padded rows.
+    static let rowInset: CGFloat = 6
 }
 
 struct DepotSidebar: View {
@@ -95,19 +104,23 @@ struct DepotSidebar: View {
     }
 
     private var columnHeader: some View {
-        HStack {
-            Color.clear.frame(width: 22)
-            Text("NAME")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("KIND")
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(width: ValetColumns.kind, alignment: .leading)
-            Text("LENGTH")
-                .frame(width: ValetColumns.length, alignment: .trailing)
+        HStack(spacing: ValetColumns.leadingGap) {
+            Color.clear.frame(width: ValetColumns.leadingSlot)
+            HStack(spacing: ValetColumns.columnSpacing) {
+                Text("NAME")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("KIND")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(width: ValetColumns.kind, alignment: .leading)
+                Text("LENGTH")
+                    .lineLimit(1)
+                    .frame(width: ValetColumns.length, alignment: .trailing)
+            }
         }
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(LoungeTheme.textDim)
+        .padding(.horizontal, ValetColumns.rowInset)
     }
 
     private var assetRows: some View {
@@ -220,14 +233,14 @@ private struct DepotRow: View {
     var body: some View {
         let selected = session.selectedAssetID == asset.id
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: ValetColumns.leadingGap) {
                 Button {
                     session.toggleDepotPlayback(asset)
                 } label: {
                     Image(systemName: playing ? "stop.fill" : "play.fill")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(canPlay ? LoungeTheme.cyan : LoungeTheme.textDim)
-                        .frame(width: 22, height: 22)
+                        .frame(width: ValetColumns.leadingSlot, height: 22)
                         .background(
                             Circle().fill(LoungeTheme.cyan.opacity(playing ? 0.22 : 0.08))
                         )
@@ -240,7 +253,7 @@ private struct DepotRow: View {
 
                 // Not a Button. On macOS a Button takes the mouse-down, so a drag
                 // from the name never starts. A tap selects; a drag uses onDrag.
-                HStack(spacing: 6) {
+                HStack(spacing: ValetColumns.columnSpacing) {
                     Text(asset.displayName)
                         .font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .lineLimit(1)
@@ -259,7 +272,9 @@ private struct DepotRow: View {
                     Text(length)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(LoungeTheme.textDim)
-                        .frame(width: 52, alignment: .trailing)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(width: ValetColumns.length, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -282,7 +297,7 @@ private struct DepotRow: View {
                 .accessibilityIdentifier("depot.file.\(asset.displayName)")
                 .accessibilityAction { session.select(asset) }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, ValetColumns.rowInset)
             .padding(.vertical, 5)
         }
         .background(

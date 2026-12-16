@@ -192,11 +192,41 @@ import Testing
     #expect(StripperLeaveCopy.shouldPrompt(inStripper: true, trackCount: 2))
     #expect(StripperLeaveCopy.shouldPrompt(inStripper: false, trackCount: 2) == false)
     #expect(StripperLeaveCopy.shouldPrompt(inStripper: true, trackCount: 0) == false)
-    #expect(ValetColumns.kind < 72)
-    #expect(ValetColumns.kind >= 48)
-    #expect(ValetColumns.length == 52)
+    #expect(ValetColumns.kind < 58)
+    #expect(ValetColumns.kind >= 40)
+    #expect(ValetColumns.length == 50)
     #expect(AssetKind.original.label == "Original")
     #expect(AssetKind.result.label.count <= AssetKind.original.label.count)
+}
+
+@Test @MainActor func valetColumnsSitOnTheKindAndLengthText() {
+    func width(_ text: String, size: CGFloat, mono: Bool) -> CGFloat {
+        let host = NSHostingView(rootView: Text(text)
+            .font(mono ? .system(size: size, design: .monospaced) : .system(size: size, weight: .semibold))
+            .lineLimit(1)
+            .fixedSize())
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 40)
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize.width
+    }
+
+    let kindLabels = [AssetKind.original.label, AssetKind.result.label, "KIND"]
+    let kindNeed = kindLabels.map { width($0, size: 10, mono: false) }.max() ?? 0
+    let lengthNeed = max(
+        width("LENGTH", size: 10, mono: false),
+        width("1:02:45", size: 11, mono: true),
+        width("12:34", size: 11, mono: true)
+    )
+    #expect(kindLabels == ["Original", "Result", "KIND"])
+    #expect(ValetColumns.kind >= kindNeed)
+    #expect(ValetColumns.kind - kindNeed <= 4)
+    #expect(ValetColumns.length >= lengthNeed)
+    #expect(ValetColumns.length - lengthNeed <= 4)
+    #expect(ValetColumns.columnSpacing == 4)
+    #expect(ValetColumns.leadingGap == 4)
+    #expect(ValetColumns.leadingSlot == 22)
+    #expect(ValetColumns.rowInset == 6)
+    #expect(width("10:00:00", size: 11, mono: true) > ValetColumns.length)
 }
 
 @Test func leaveChoiceResolvesOnceAndContinuesOrCancels() {
