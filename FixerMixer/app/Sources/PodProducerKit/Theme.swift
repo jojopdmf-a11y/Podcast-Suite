@@ -217,82 +217,29 @@ private struct MixerStandbyFace: View {
     }
 }
 
-/// Shared SEL control — selected = solid lime fill, black “SEL” + black dot (Julie’s style).
-/// Sized ~66% smaller than the original 11/28/54 chrome so channel names get the width.
-struct SelectChannelButton: View {
-    enum Chrome {
-        /// Master column. Flat lime fill.
-        case classic
-        /// Channel strips. Bevelled pill, same slot.
-        case bevel
+/// A click or drag on a channel strip, or on the master column, selects that strip.
+/// The SEL control is not drawn. The lime outline (and the lime name) still shows the selection.
+enum DeckStripSelection {
+    static let showsSelectButton = false
+
+    enum Hit: Equatable {
+        /// Empty strip background, the name, a meter, or a label.
+        case background
+        /// Fader drag. The fader still moves.
+        case faderDrag
+        /// A button, knob, pan drag, or menu. The control still does its own job.
+        case control
     }
 
-    var isSelected: Bool
-    /// Master strip uses a full-width SEL; channel strips stay compact.
-    var expandsHorizontally: Bool = false
-    var chrome: Chrome = .classic
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            if chrome == .bevel {
-                bevelLabel
-            } else {
-                classicLabel
-            }
+    static func selectsStrip(on hit: Hit) -> Bool {
+        switch hit {
+        case .background, .faderDrag, .control:
+            return true
         }
-        .buttonStyle(.plain)
     }
 
-    private var classicLabel: some View {
-        HStack(spacing: 2) {
-            Text("SEL")
-                .font(.system(size: 7, weight: .bold, design: .rounded))
-                .tracking(0.3)
-            Circle()
-                .fill(isSelected ? MixerTheme.bgBottom : Color.clear)
-                .frame(width: 3, height: 3)
-        }
-        .foregroundStyle(isSelected ? MixerTheme.bgBottom : MixerTheme.cyan)
-        .frame(maxWidth: expandsHorizontally ? .infinity : nil)
-        .frame(minWidth: expandsHorizontally ? nil : 18, minHeight: 10)
-        .padding(.horizontal, expandsHorizontally ? 0 : 3)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(isSelected ? MixerTheme.lime : MixerTheme.panelRaised)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .stroke(
-                    isSelected ? MixerTheme.lime : MixerTheme.cyan.opacity(0.45),
-                    lineWidth: isSelected ? 1.2 : 0.8
-                )
-        )
-        // Invisible hit padding — keep ≥ ~22pt target without growing the chrome.
-        .padding(.horizontal, expandsHorizontally ? 0 : 2)
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
-    }
-
-    private var bevelLabel: some View {
-        let plate = isSelected ? DSPBevelKind.lime : DSPBevelKind.off
-        return HStack(spacing: 2) {
-            Text("SEL")
-                .font(.system(size: 7, weight: .bold, design: .rounded))
-                .tracking(0.3)
-            Circle()
-                .fill(isSelected ? MixerTheme.bgBottom : Color.clear)
-                .frame(width: 3, height: 3)
-        }
-        .foregroundStyle(plate.text)
-        .frame(maxWidth: expandsHorizontally ? .infinity : nil)
-        .frame(minWidth: expandsHorizontally ? nil : 18, minHeight: 10)
-        .padding(.horizontal, expandsHorizontally ? 0 : 3)
-        .padding(.vertical, 2)
-        .background { DSPBevelPlate(lit: isSelected, kind: .lime) }
-        .padding(.horizontal, expandsHorizontally ? 0 : 2)
-        .padding(.vertical, 5)
-        .contentShape(Rectangle())
+    static func apply(_ hit: Hit, select: () -> Void) {
+        guard selectsStrip(on: hit) else { return }
+        select()
     }
 }

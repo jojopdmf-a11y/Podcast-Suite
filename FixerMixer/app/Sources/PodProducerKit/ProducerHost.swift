@@ -72,10 +72,16 @@ public enum DeckStatusCopy {
 
     public static func hint(lounge: Bool) -> String {
         if lounge {
-            return "SEL opens DSP. Shift-drag a waveform to silence. Option-drag clears."
+            return "Click a strip to open DSP. Shift-drag a waveform to silence. Option-drag clears."
         }
-        return "File menu loads, saves, imports, and exports. INPUT picks the interface. SEL opens DSP. Shift-drag a waveform to silence. Option-drag clears."
+        return "File menu loads, saves, imports, and exports. INPUT picks the interface. Click a strip to open DSP. Shift-drag a waveform to silence. Option-drag clears."
     }
+
+    /// Waveform box. Selecting a strip is a click on the strip, not a SEL button.
+    public static let waveformHelp = "Click to seek · Click a strip to choose it · Shift-drag to silence that span (show stays this long) · Option-drag to clear · pinch or scroll up/down to zoom · swipe left/right to move when zoomed · RESET shows the whole file"
+
+    /// Hide DSP. A click on a strip, or Show DSP, brings the panel back.
+    public static let hideDSPHelp = "Hide this panel. Sound is unchanged. Click a strip or Show DSP to bring it back."
 }
 
 /// Compact status in the title row. The bottom bar is gone so the strips can use that height.

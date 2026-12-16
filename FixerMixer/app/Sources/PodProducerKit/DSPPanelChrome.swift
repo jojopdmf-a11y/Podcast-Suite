@@ -255,7 +255,7 @@ private struct DSPKnobArc: Shape {
 
 enum DSPBevelKind {
     case off, blue, green, red, gold
-    /// Strip SEL and the link seam, when lit.
+    /// Link seam and other lit lime controls.
     case lime
     /// Strip MUTE, when lit. Same red-orange as `MixerTheme.danger`.
     case mute

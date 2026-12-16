@@ -840,7 +840,7 @@ struct ContentView: View {
         }
     }
 
-    /// Speaker + stereo strips only (master is pinned beside SEL). Extra strips scroll sideways.
+    /// Speaker + stereo strips only (master stays pinned at the side). Extra strips scroll sideways.
     private var mixerClusterWidth: CGFloat {
         let order = session.displayChannelOrder
         let channels = order.count
@@ -1019,6 +1019,10 @@ struct ContentView: View {
         revealDSPOnSelect()
     }
 
+    private func selectMasterFromPointer(_ hit: DeckStripSelection.Hit) {
+        DeckStripSelection.apply(hit) { selectMaster() }
+    }
+
     private var inputDeviceMenuContent: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("INPUT DEVICE")
@@ -1122,19 +1126,12 @@ struct ContentView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity)
-
-            SelectChannelButton(
-                isSelected: session.selectedChannelID == ChannelStripState.masterID,
-                expandsHorizontally: true
-            ) {
-                selectMaster()
-            }
-            .help("Select master — compressor / DSP opens in the selected-channel panel; strip stays pinned")
+                .help("Click to select master. Compressor and DSP open in the selected-channel panel. This strip stays pinned.")
 
             HStack(spacing: 4) {
-                BypassToggle(bypass: $session.masterComp.bypass)
+                BypassToggle(bypass: $session.masterComp.bypass, onToggle: { selectMasterFromPointer(.control) })
                 Button {
-                    selectMaster()
+                    selectMasterFromPointer(.control)
                 } label: {
                     Text("COMP")
                         .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -1159,6 +1156,7 @@ struct ContentView: View {
             }
 
             Button {
+                selectMasterFromPointer(.control)
                 session.toggleAutoMix()
             } label: {
                 VStack(spacing: 1) {
@@ -1185,6 +1183,7 @@ struct ContentView: View {
             .help("Auto Mix: per-channel vocal rider around each fader baseline. Click again for OFF. Greys Auto Duck while on.")
 
             Button {
+                selectMasterFromPointer(.control)
                 session.toggleAutoDuck()
             } label: {
                 VStack(spacing: 1) {
@@ -1221,6 +1220,9 @@ struct ContentView: View {
                     Slider(value: Binding(
                         get: { Double(session.autoDuckMaxAttenuationDb) },
                         set: {
+                            if session.selectedChannelID != ChannelStripState.masterID {
+                                selectMasterFromPointer(.control)
+                            }
                             session.autoDuckMaxAttenuationDb = Float($0)
                             session.syncParamsToEngine()
                         }
@@ -1244,6 +1246,7 @@ struct ContentView: View {
                 HStack(alignment: .bottom, spacing: 6) {
                     LevelMeter(level: session.masterPeakL, label: "L", stripChrome: true)
                         .frame(maxHeight: .infinity)
+                        .onTapGesture { selectMasterFromPointer(.background) }
                     VerticalFader(
                         valueDb: Binding(
                             get: { session.masterDb },
@@ -1255,10 +1258,12 @@ struct ContentView: View {
                         defaultValue: 0,
                         range: -24...12,
                         caption: "OUT",
-                        expands: true
+                        expands: true,
+                        onEdit: { selectMasterFromPointer(.faderDrag) }
                     )
                     LevelMeter(level: session.masterPeakR, label: "R", stripChrome: true)
                         .frame(maxHeight: .infinity)
+                        .onTapGesture { selectMasterFromPointer(.background) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -1279,6 +1284,11 @@ struct ContentView: View {
                         : .clear,
                     lineWidth: chrome == .lounge ? 1 : 2
                 )
+                .allowsHitTesting(false)
+        )
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            TapGesture().onEnded { selectMasterFromPointer(.background) }
         )
     }
 

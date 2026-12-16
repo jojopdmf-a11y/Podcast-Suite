@@ -19,7 +19,7 @@ struct DeckDSPChrome: Equatable {
         hidden = false
     }
 
-    /// SEL on a strip or on Master brings the panel back on that channel.
+    /// Selecting a strip or Master brings the panel back on that channel.
     mutating func selectChannel() {
         if allowHiding { hidden = false }
     }
@@ -306,7 +306,7 @@ struct DeckHideDSPButton: View {
         }
         .buttonStyle(MixerGhostButtonStyle(compact: true))
         .fixedSize(horizontal: true, vertical: false)
-        .help("Hide this panel. Sound is unchanged. SEL or Show DSP brings it back.")
+        .help(DeckStatusCopy.hideDSPHelp)
         .accessibilityIdentifier("decks.hideDSP")
     }
 }
