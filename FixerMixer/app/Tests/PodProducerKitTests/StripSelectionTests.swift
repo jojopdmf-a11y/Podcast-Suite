@@ -7,6 +7,45 @@ import Testing
 /// call `DeckStripSelection.apply`. This checks that call, and that the strip’s
 /// hit marker fills the strip without opening a window (an extra window in the
 /// parallel suite segfaults the runner).
+@Test func faderResetsOnDoubleClickOrOptionAndIgnoresCommand() {
+    #expect(FaderPointerReset.unityDb == 0)
+
+    #expect(FaderPointerReset.shouldReset(clickCount: 1, option: false) == false)
+    #expect(FaderPointerReset.shouldReset(clickCount: 2, option: false) == true)
+    #expect(FaderPointerReset.shouldReset(clickCount: 3, option: false) == true)
+    #expect(FaderPointerReset.shouldReset(clickCount: 1, option: true) == true)
+    #expect(FaderPointerReset.shouldReset(clickCount: 2, option: true) == true)
+
+    // Command-click still drags. Command does not cancel a double-click or an Option-click.
+    #expect(FaderPointerReset.shouldReset(clickCount: 1, option: false, command: true) == false)
+    #expect(FaderPointerReset.shouldReset(clickCount: 2, option: false, command: true) == true)
+    #expect(FaderPointerReset.shouldReset(clickCount: 1, option: true, command: true) == true)
+
+    #expect(FaderPointerReset.restoredDb(4.5, clickCount: 1, option: false) == 4.5)
+    #expect(FaderPointerReset.restoredDb(4.5, clickCount: 2, option: false) == 0)
+    #expect(FaderPointerReset.restoredDb(-12, clickCount: 1, option: true) == 0)
+    #expect(FaderPointerReset.restoredDb(4.5, clickCount: 1, option: false, command: true) == 4.5)
+    #expect(FaderPointerReset.restoredDb(6, clickCount: 2, option: false, defaultValue: -3) == -3)
+}
+
+@Test func panCentersOnDoubleClickOnly() {
+    #expect(PanPointerReset.center == 0)
+    #expect(PanPointerReset.shouldCenter(clickCount: 1) == false)
+    #expect(PanPointerReset.shouldCenter(clickCount: 2) == true)
+    // Option resets the fader, not the pan.
+    #expect(PanPointerReset.shouldCenter(clickCount: 1, option: true) == false)
+    #expect(PanPointerReset.shouldCenter(clickCount: 2, option: true) == true)
+    #expect(PanPointerReset.restored(-0.4, clickCount: 1) == -0.4)
+    #expect(PanPointerReset.restored(-0.4, clickCount: 2) == 0)
+    #expect(PanPointerReset.restored(0.8, clickCount: 1, option: true) == 0.8)
+}
+
+@Test func stripNameRenamesOnDoubleClickOnly() {
+    #expect(StripNamePointer.shouldRename(clickCount: 1, canRename: true) == false)
+    #expect(StripNamePointer.shouldRename(clickCount: 2, canRename: true) == true)
+    #expect(StripNamePointer.shouldRename(clickCount: 2, canRename: false) == false)
+}
+
 @Test func pointerSelectsTheStripAndMaster() {
     #expect(DeckStripSelection.showsSelectButton == false)
     #expect(DeckStripSelection.selectsStrip(on: .background))

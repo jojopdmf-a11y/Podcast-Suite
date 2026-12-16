@@ -144,6 +144,117 @@ private struct StripLEDMeter: View {
     }
 }
 
+/// Last left mouse-down, taken before SwiftUI runs the strip’s tap.
+/// Selecting a strip on the first click rebuilds the deck and drops
+/// `onTapGesture(count: 2)`. The next mouse-down still carries AppKit’s click count.
+fileprivate enum DeckClickSample {
+    private static let box = Box()
+
+    static func arm() { box.arm() }
+
+    @MainActor
+    static func sample() -> (clickCount: Int, option: Bool) { box.sample() }
+
+    private final class Box: @unchecked Sendable {
+        private let lock = NSLock()
+        private var clickCount = 1
+        private var option = false
+        private var monitor: Any?
+
+        func arm() {
+            lock.lock()
+            let already = monitor != nil
+            lock.unlock()
+            guard already == false else { return }
+            let installed = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                DeckClickSample.box.store(
+                    clickCount: max(event.clickCount, 1),
+                    option: event.modifierFlags.contains(.option)
+                )
+                return event
+            }
+            lock.lock()
+            if monitor == nil {
+                monitor = installed
+            } else if let installed {
+                NSEvent.removeMonitor(installed)
+            }
+            lock.unlock()
+        }
+
+        func store(clickCount: Int, option: Bool) {
+            lock.lock()
+            self.clickCount = clickCount
+            self.option = option
+            lock.unlock()
+        }
+
+        @MainActor
+        func sample() -> (clickCount: Int, option: Bool) {
+            arm()
+            let event = NSApp.currentEvent
+            lock.lock()
+            let storedClicks = clickCount
+            let storedOption = option
+            lock.unlock()
+            if let event {
+                switch event.type {
+                case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
+                    let clicks = event.clickCount > 0 ? event.clickCount : storedClicks
+                    return (max(clicks, 1), event.modifierFlags.contains(.option))
+                default:
+                    break
+                }
+            }
+            return (max(storedClicks, 1), storedOption)
+        }
+    }
+}
+
+/// Fader pointer. Double-click and Option-click restore the default (0 dB on every strip and on Master).
+/// Command-click is a normal click: the cap follows the pointer.
+enum FaderPointerReset {
+    static let unityDb: Float = 0
+
+    static func shouldReset(clickCount: Int, option: Bool, command: Bool = false) -> Bool {
+        if command && option == false && clickCount < 2 {
+            return false
+        }
+        return option || clickCount >= 2
+    }
+
+    static func restoredDb(
+        _ valueDb: Float,
+        clickCount: Int,
+        option: Bool,
+        command: Bool = false,
+        defaultValue: Float = unityDb
+    ) -> Float {
+        shouldReset(clickCount: clickCount, option: option, command: command) ? defaultValue : valueDb
+    }
+}
+
+/// Pan pointer. Double-click centers. Option does not — that reset belongs to the fader.
+enum PanPointerReset {
+    static let center: Float = 0
+
+    static func shouldCenter(clickCount: Int, option: Bool = false) -> Bool {
+        if option && clickCount < 2 { return false }
+        return clickCount >= 2
+    }
+
+    static func restored(_ pan: Float, clickCount: Int, option: Bool = false) -> Float {
+        shouldCenter(clickCount: clickCount, option: option) ? center : pan
+    }
+}
+
+/// Strip name. A second click renames. A single click only selects.
+enum StripNamePointer {
+    static func shouldRename(clickCount: Int, canRename: Bool) -> Bool {
+        canRename && clickCount >= 2
+    }
+}
+
 struct VerticalFader: View {
     @Binding var valueDb: Float
     var autoDriven: Bool = false
@@ -157,9 +268,11 @@ struct VerticalFader: View {
     var trackHeight: CGFloat? = nil
     /// Recessed slot, dB ticks, machined cap. Master leaves this off.
     var stripChrome: Bool = false
-    /// Once when a drag or a double-click starts. Strips use this to select.
+    /// Once when a drag, double-click, or Option-click starts. Strips use this to select.
     var onEdit: (() -> Void)? = nil
     @State private var editStarted = false
+    /// This gesture restores `defaultValue` and must not follow the pointer.
+    @State private var resetToDefault = false
 
     /// Cap-center travel never goes below this. Slot height is travel plus the cap.
     static let minTravel: CGFloat = 90
@@ -265,12 +378,27 @@ struct VerticalFader: View {
         }
         .frame(width: 36, height: trackHeight)
         .contentShape(Rectangle())
+        .onAppear { DeckClickSample.arm() }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { g in
+                    // The strip’s tap selects on click 1 and rebuilds the deck, so
+                    // `onTapGesture(count: 2)` never completes. AppKit’s click count
+                    // on this mouse-down is what still knows it was a double-click.
+                    // Option is latched here, before the cap is moved to the pointer.
+                    var resetting = resetToDefault
                     if editStarted == false {
                         editStarted = true
+                        let sample = DeckClickSample.sample()
+                        if FaderPointerReset.shouldReset(clickCount: sample.clickCount, option: sample.option) {
+                            resetting = true
+                        }
                         onEdit?()
+                    }
+                    resetToDefault = resetting
+                    if resetting {
+                        valueDb = defaultValue
+                        return
                     }
                     let y = min(trackHeight, max(0, g.location.y))
                     let travel = trackHeight - Self.capHeight
@@ -280,14 +408,18 @@ struct VerticalFader: View {
                     valueDb = range.lowerBound + clamped * span
                 }
                 .onEnded { _ in
+                    if resetToDefault {
+                        valueDb = defaultValue
+                    }
                     editStarted = false
+                    resetToDefault = false
                 }
         )
         .onTapGesture(count: 2) {
             onEdit?()
             valueDb = defaultValue
         }
-        .help("Double-click to zero")
+        .help("Double-click or Option-click to zero")
     }
 
     /// Master column. Slot, zero tick, and cap position are unchanged.
@@ -561,6 +693,8 @@ private struct CenterOutPanSlider: View {
     var trackHeight: CGFloat = 16
     var onEdit: () -> Void = {}
     @State private var editStarted = false
+    /// This gesture centers pan and must not follow the pointer.
+    @State private var resetToCenter = false
 
     private var panReadout: Int {
         Int((pan * 50).rounded())
@@ -644,21 +778,36 @@ private struct CenterOutPanSlider: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { g in
+                            // Same selection rebuild that drops the fader’s double-click.
+                            var centering = resetToCenter
                             if editStarted == false {
                                 editStarted = true
+                                let sample = DeckClickSample.sample()
+                                if PanPointerReset.shouldCenter(clickCount: sample.clickCount, option: sample.option) {
+                                    centering = true
+                                }
                                 onEdit()
+                            }
+                            resetToCenter = centering
+                            if centering {
+                                pan = PanPointerReset.center
+                                return
                             }
                             let x = min(w - thumbW / 2, max(thumbW / 2, g.location.x))
                             let n = (x - thumbW / 2) / travel
                             pan = Float(min(1, max(-1, n * 2 - 1)))
                         }
                         .onEnded { _ in
+                            if resetToCenter {
+                                pan = PanPointerReset.center
+                            }
                             editStarted = false
+                            resetToCenter = false
                         }
                 )
                 .onTapGesture(count: 2) {
                     onEdit()
-                    pan = 0
+                    pan = PanPointerReset.center
                 }
             }
             .frame(height: trackHeight)
@@ -1348,6 +1497,7 @@ struct ChannelStripView: View {
             )
         )
         .onChange(of: channel) { _, _ in onChange() }
+        .onAppear { DeckClickSample.arm() }
     }
 
     private func selectFromPointer(_ hit: DeckStripSelection.Hit) {
@@ -1525,13 +1675,25 @@ struct ChannelStripView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .help(canRename ? "Double-click to rename (used for bounce filenames)" : channel.name)
-                .onTapGesture(count: 2) {
-                    guard canRename else { return }
-                    isRenaming = true
-                    DispatchQueue.main.async { nameFieldFocused = true }
-                }
-                .simultaneousGesture(TapGesture().onEnded { selectFromPointer(.background) })
+                .onTapGesture(count: 2) { beginStripRename() }
+                .simultaneousGesture(TapGesture().onEnded {
+                    // The count-2 tap above is dropped when this click selects the strip.
+                    // The second mouse-down still arrives here, with AppKit’s click count.
+                    if StripNamePointer.shouldRename(
+                        clickCount: DeckClickSample.sample().clickCount,
+                        canRename: canRename
+                    ) {
+                        beginStripRename()
+                    }
+                    selectFromPointer(.background)
+                })
         }
+    }
+
+    private func beginStripRename() {
+        guard canRename else { return }
+        isRenaming = true
+        DispatchQueue.main.async { nameFieldFocused = true }
     }
 
     private func commitRename() {
