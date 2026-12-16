@@ -296,7 +296,15 @@ private func measureStemHost(width: CGFloat, height: CGFloat, lanes: Int, finish
     )
     host.frame = NSRect(x: 0, y: 0, width: width, height: height)
     let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    // A programmatic NSWindow defaults isReleasedWhenClosed to true. close() then
+    // releases it, and ARC releases it again when this function returns. The extra
+    // release stays in the autorelease pool and crashes the next test (signal 11).
+    window.isReleasedWhenClosed = false
     window.contentView = host
+    defer {
+        window.contentView = nil
+        window.close()
+    }
     host.layoutSubtreeIfNeeded()
     RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     host.layoutSubtreeIfNeeded()
@@ -309,8 +317,6 @@ private func measureStemHost(width: CGFloat, height: CGFloat, lanes: Int, finish
     let overflow = contentOverflow(host)
     let finder = findIdentified("stripper.showInFinder.slot", in: host) != nil
     let tracksReady = findIdentified("stripper.tracksReady.slot", in: host) != nil
-    window.contentView = nil
-    window.close()
     return StemHostMeasure(
         panel: panel,
         lane: lane,
@@ -409,7 +415,13 @@ private func measureDropZone(height: CGFloat, stems: Bool) -> CGFloat {
         backing: .buffered,
         defer: false
     )
+    // Same as measureStemHost: keep the window alive for ARC, then close it once.
+    window.isReleasedWhenClosed = false
     window.contentView = host
+    defer {
+        window.contentView = nil
+        window.close()
+    }
     host.layoutSubtreeIfNeeded()
     RunLoop.current.run(until: Date().addingTimeInterval(0.05))
     host.layoutSubtreeIfNeeded()
