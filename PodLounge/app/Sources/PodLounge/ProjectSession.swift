@@ -4,8 +4,15 @@ import LilLevelerKit
 import PodLoungeCore
 import PodProducerKit
 import PodStripperKit
+import UniformTypeIdentifiers
 
-/// Owns the open `.podlounge` package and Lounge navigation.
+private enum ProjectUTI {
+    static let podparlor = UTType(exportedAs: PackageLayout.projectTypeIdentifier, conformingTo: .package)
+    static let legacyPodlounge = UTType(importedAs: PackageLayout.legacyProjectTypeIdentifier, conformingTo: .package)
+    static let openable: [UTType] = [podparlor, legacyPodlounge, .folder]
+}
+
+/// Owns the open `.podparlor` package (or an older `.podlounge` folder) and Lounge navigation.
 ///
 /// Back to Lounge does not stop a take. Quit, closing the window, New, Open,
 /// and Open Recent ask first when something is unsaved or a take is still
@@ -230,17 +237,20 @@ final class ProjectSession: ObservableObject {
             alertMessage = message
             return
         }
-        guard let root = ProjectPackage.locateRoot(from: url) else {
-            alertMessage = "That folder is not a Lounge project."
+        openLocatedProject(from: url)
+    }
+
+    /// Finder double-click, or a project dropped on the app. Opens the first
+    /// package it recognizes. Does not rename, move, or convert the folder.
+    func openExternalDocuments(_ urls: [URL]) {
+        guard canSwitchProject else {
+            alertMessage = "Wait until the current job finishes, then open the project from File."
             return
         }
-        do {
-            let opened = try ProjectPackage.open(at: root)
-            adopt(opened)
-            noteRecent(opened.rootURL)
-        } catch {
-            alertMessage = error.localizedDescription
-        }
+        guard confirmClose(kind: .switchProject) else { return }
+        let match = urls.first { ProjectPackage.locateRoot(from: $0) != nil } ?? urls.first
+        guard let match else { return }
+        openLocatedProject(from: match)
     }
 
     func clearRecentProjects() {
@@ -298,10 +308,10 @@ final class ProjectSession: ObservableObject {
         }
         guard confirmUnaddedStripperLeave() else { return }
         let panel = NSSavePanel()
-        panel.title = "Save Lounge Project As"
+        panel.title = "Save PodParlor Project As"
         panel.prompt = "Save As"
-        panel.nameFieldStringValue = package?.rootURL.deletingPathExtension().lastPathComponent ?? "Project"
-        panel.canCreateDirectories = true
+        let suggested = package?.rootURL.lastPathComponent ?? "Project"
+        configureProjectSavePanel(panel, suggestedName: suggested)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let folder = ProjectPackage.directoryURL(forPickedURL: url)
         guard let package else { return }
@@ -734,10 +744,9 @@ final class ProjectSession: ObservableObject {
             }
         }
         let panel = NSSavePanel()
-        panel.title = "New Lounge Project"
+        panel.title = "New PodParlor Project"
         panel.prompt = "Create"
-        panel.nameFieldStringValue = "Untitled Project"
-        panel.canCreateDirectories = true
+        configureProjectSavePanel(panel, suggestedName: "Untitled Project")
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         let folder = ProjectPackage.directoryURL(forPickedURL: url)
         let name = folder.deletingPathExtension().lastPathComponent
@@ -758,17 +767,35 @@ final class ProjectSession: ObservableObject {
             return
         }
         let panel = NSOpenPanel()
-        panel.title = "Open Lounge Project"
+        panel.title = "Open PodParlor Project"
         panel.prompt = "Open"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a Lounge project."
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowedContentTypes = ProjectUTI.openable
+        panel.allowsOtherFileTypes = false
+        panel.message = "Choose a PodParlor project."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         // Looks only at a folder's own info file: `<Name>.json`, then legacy
-        // `manifest.json`, then a single renamed file. Opening does not write.
+        // `manifest.json`, then a single renamed file. Opening does not write,
+        // and it does not rename a `.podlounge` project to `.podparlor`.
+        openLocatedProject(from: url)
+    }
+
+    /// `.podparlor` for a new name. An existing `.podparlor` or `.podlounge` name is kept by `directoryURL`.
+    private func configureProjectSavePanel(_ panel: NSSavePanel, suggestedName: String) {
+        panel.nameFieldStringValue = PackageLayout.strippingProjectExtension(from: suggestedName)
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        panel.allowedContentTypes = [ProjectUTI.podparlor]
+        panel.allowsOtherFileTypes = false
+    }
+
+    /// Opens whatever package contains `url`. Does not rename, move, or convert it.
+    private func openLocatedProject(from url: URL) {
         guard let root = ProjectPackage.locateRoot(from: url) else {
-            alertMessage = "That folder is not a Lounge project."
+            alertMessage = "That folder is not a PodParlor project."
             return
         }
         do {

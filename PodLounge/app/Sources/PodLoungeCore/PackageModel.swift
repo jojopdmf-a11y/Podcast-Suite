@@ -4,7 +4,12 @@ public enum PackageLayout {
     public static let formatVersion = 1
     /// Older projects stored their info here. Still read. New saves use `infoFileName(forPackage:)`.
     public static let manifestFileName = "manifest.json"
-    public static let pathExtension = "podlounge"
+    /// New projects. Finder shows the folder as one file.
+    public static let pathExtension = "podparlor"
+    /// Older projects. They still open. Opening one does not rename or move it.
+    public static let legacyPathExtension = "podlounge"
+    public static let projectTypeIdentifier = "com.cougarcalc.podparlor.project"
+    public static let legacyProjectTypeIdentifier = "com.cougarcalc.podlounge.project"
     /// Used when the folder name sanitizes to nothing.
     public static let fallbackInfoFileName = "Project.json"
     /// New projects. An older project that still has `depot/` is left where it is.
@@ -16,17 +21,41 @@ public enum PackageLayout {
         "recovery",
     ]
 
-    /// `<folder name>.json` for a `.podlounge` package.
+    /// `<folder name>.json` for a `.podparlor` or `.podlounge` package.
     /// Strips `/`, `:`, control characters, and leading dots, trims whitespace,
     /// and caps the stem at 100 characters. An empty result is `Project.json`.
     /// Other Unicode is kept.
     public static func infoFileName(forPackage packageURL: URL) -> String {
-        var stem = packageURL.lastPathComponent
-        let suffix = "." + pathExtension
-        if stem.lowercased().hasSuffix(suffix) {
-            stem.removeLast(suffix.count)
+        infoFileName(forStem: strippingProjectExtension(from: packageURL.lastPathComponent))
+    }
+
+    /// True for `.podparlor` and the older `.podlounge` extension.
+    public static func isProjectExtension(_ ext: String) -> Bool {
+        let lower = ext.lowercased()
+        return lower == pathExtension || lower == legacyPathExtension
+    }
+
+    /// Removes one trailing `.podparlor` or `.podlounge`. Other dots stay.
+    /// `.podparlor` and `.podlounge` themselves become an empty string.
+    public static func strippingProjectExtension(from fileName: String) -> String {
+        for ext in [pathExtension, legacyPathExtension] {
+            let suffix = "." + ext
+            if fileName.lowercased().hasSuffix(suffix) {
+                return String(fileName.dropLast(suffix.count))
+            }
         }
-        return infoFileName(forStem: stem)
+        return fileName
+    }
+
+    /// Name shown in Open Recent. `Morning.podparlor` and `Morning.podlounge` both read Morning.
+    /// A name like `Show.v2.podparlor` keeps the `.v2`. A blank stem keeps the file name.
+    public static func projectMenuTitle(for url: URL) -> String {
+        let stem = strippingProjectExtension(from: url.lastPathComponent)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if stem.isEmpty || stem == "." || stem == ".." {
+            return url.lastPathComponent
+        }
+        return stem
     }
 
     /// Same rules as `infoFileName(forPackage:)`, for a folder name that is not yet a URL.
@@ -192,15 +221,15 @@ public enum PackageError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case let .unsupportedFormatVersion(found, supported):
-            "This project uses package format version \(found). Lounge opens version \(supported) only and left the folder unchanged."
+            "This project uses package format version \(found). PodParlor opens version \(supported) only and left the folder unchanged."
         case let .malformedManifest(detail):
-            "This project file is damaged (\(detail)). Lounge left the folder unchanged."
+            "This project file is damaged (\(detail)). PodParlor left the folder unchanged."
         case let .pathEscapesPackage(path):
-            "The project points outside its folder (\(path)). Lounge left the folder unchanged."
+            "The project points outside its folder (\(path)). PodParlor left the folder unchanged."
         case let .importFailed(detail):
             "Import failed (\(detail)). The project was not changed."
         case let .notAPackage(path):
-            "That folder is not a Lounge project (\(path))."
+            "That folder is not a PodParlor project (\(path))."
         case let .destinationExists(path):
             "A file or folder already exists there (\(path))."
         case let .atomicWriteFailed(detail):

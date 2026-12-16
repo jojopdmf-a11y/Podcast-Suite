@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds PodLeveler and Pod Lounge, clicks through the loudness and Stripper
+# Builds PodLeveler and PodParlor, clicks through the loudness and Stripper
 # checks, then deletes everything that run created. Exit 0 means every check passed.
 # The Stripper section uses the app's test stub and does not download models.
 set -uo pipefail
@@ -456,26 +456,26 @@ if ! SKIP_REVEAL=1 "$ROOT/LilLeveler/app/scripts/build_app.sh" >"$WORK/build-lev
   print "PodLeveler did not build."
   exit 1
 fi
-print "Building Pod Lounge..."
+print "Building PodParlor..."
 if ! SKIP_REVEAL=1 "$ROOT/PodLounge/app/scripts/build_app.sh" >"$WORK/build-lounge.log" 2>&1; then
   LOG_TAIL="$(tail -n 30 "$WORK/build-lounge.log")"
-  print "Pod Lounge did not build."
+  print "PodParlor did not build."
   exit 1
 fi
 
 ditto "$ROOT/LilLeveler/dist/PodLeveler.app" "$WORK/apps/PodLeveler.app"
-ditto "$ROOT/PodLounge/dist/PodLounge.app" "$WORK/apps/PodLounge.app"
+ditto "$ROOT/PodLounge/dist/PodParlor.app" "$WORK/apps/PodParlor.app"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.cougarcalc.quickcheck.podleveler" "$WORK/apps/PodLeveler.app/Contents/Info.plist" || exit 1
-/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.cougarcalc.quickcheck.podlounge" "$WORK/apps/PodLounge.app/Contents/Info.plist" || exit 1
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.cougarcalc.quickcheck.podlounge" "$WORK/apps/PodParlor.app/Contents/Info.plist" || exit 1
 codesign --force --deep --sign - "$WORK/apps/PodLeveler.app" || exit 1
-codesign --force --deep --sign - "$WORK/apps/PodLounge.app" || exit 1
+codesign --force --deep --sign - "$WORK/apps/PodParlor.app" || exit 1
 xattr -dr com.apple.quarantine "$WORK/apps/PodLeveler.app" >/dev/null 2>&1 || true
-xattr -dr com.apple.quarantine "$WORK/apps/PodLounge.app" >/dev/null 2>&1 || true
+xattr -dr com.apple.quarantine "$WORK/apps/PodParlor.app" >/dev/null 2>&1 || true
 
 cat > "$WORK/config.json" <<EOF
 {
   "levelerApp": "$WORK/apps/PodLeveler.app",
-  "loungeApp": "$WORK/apps/PodLounge.app",
+  "loungeApp": "$WORK/apps/PodParlor.app",
   "audioA": "$WORK/audio/QuickCheck-A.wav",
   "audioB": "$WORK/audio/QuickCheck-B.wav",
   "exportDir": "$WORK/export",
@@ -490,7 +490,7 @@ EOF
 cp "$WORK/config.json" /tmp/podstudio-quickcheck-active.json
 export QUICKCHECK_CONFIG="$WORK/config.json"
 
-print "Clicking through PodLeveler and Pod Lounge..."
+print "Clicking through PodLeveler and PodParlor..."
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcodebuild test \
     -project "$ROOT/QuickCheck/QuickCheck.xcodeproj" \
@@ -530,7 +530,7 @@ if [[ -d "${HOME}/Library/Logs/DiagnosticReports" ]]; then
   while IFS= read -r -d '' report; do
     CRASH_FILES+=("$report")
   done < <(find "${HOME}/Library/Logs/DiagnosticReports" -type f -newer "$STAMP" \( \
-    -iname '*LilLeveler*' -o -iname '*PodLeveler*' -o -iname '*PodLounge*' -o -iname '*QuickCheck*' \
+    -iname '*LilLeveler*' -o -iname '*PodLeveler*' -o -iname '*PodLounge*' -o -iname '*PodParlor*' -o -iname '*QuickCheck*' \
   \) -print0)
 fi
 if (( ${#CRASH_FILES[@]} > 0 )); then

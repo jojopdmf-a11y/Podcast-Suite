@@ -75,14 +75,19 @@ struct PodLoungeApp: App {
     }
 
     private func recentTitle(_ url: URL) -> String {
-        url.deletingPathExtension().lastPathComponent
+        PackageLayout.projectMenuTitle(for: url)
     }
 }
 
 /// Quit from the menu or the Dock. The alert runs here, then the app quits or stays.
 @MainActor
 final class LoungeAppDelegate: NSObject, NSApplicationDelegate {
-    weak var session: ProjectSession?
+    weak var session: ProjectSession? {
+        didSet { flushPendingDocuments() }
+    }
+
+    /// Finder can deliver a double-click before the window exists.
+    private var pendingDocumentURLs: [URL] = []
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session else { return .terminateNow }
@@ -91,5 +96,17 @@ final class LoungeAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) {
         session?.refreshRecentProjects()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        pendingDocumentURLs.append(contentsOf: urls)
+        flushPendingDocuments()
+    }
+
+    private func flushPendingDocuments() {
+        guard let session, pendingDocumentURLs.isEmpty == false else { return }
+        let urls = pendingDocumentURLs
+        pendingDocumentURLs.removeAll()
+        session.openExternalDocuments(urls)
     }
 }

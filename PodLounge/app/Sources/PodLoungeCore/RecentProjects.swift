@@ -1,6 +1,6 @@
 import Foundation
 
-/// Recent Lounge projects, most recent first. Paths only. The app stores this
+/// Recent projects, most recent first. Paths only. The app stores this
 /// in UserDefaults. Tests pass their own list and never touch the real one.
 public struct RecentProjectList: Equatable, Sendable {
     public static let limit = 10

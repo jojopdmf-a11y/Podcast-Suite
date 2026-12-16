@@ -1046,7 +1046,7 @@ final class MixerSession: ObservableObject {
             return
         }
         if protectTakeUntilStop && recordDirectoryOverride == nil {
-            status = "Open a Lounge project before recording."
+            status = "Open a PodParlor project before recording."
             return
         }
         authorizeMicrophone(continueRecordIfMicAllowed)

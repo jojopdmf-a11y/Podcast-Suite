@@ -5,15 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Lounge</string>
+	<string>PodParlor</string>
 	<key>CFBundleExecutable</key>
 	<string>PodLounge</string>
+	<key>CFBundleIconFile</key>
+	<string>PodParlor</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.cougarcalc.podlounge</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Lounge</string>
+	<string>PodParlor</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -25,11 +27,64 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Lounge records in TheDecks from the input you pick (your interface or mic) onto speaker strips. Audio stays on this Mac. The first recording asks for the microphone. Monitor through your interface — Lounge does not play the mic back.</string>
+	<string>PodParlor records in TheDecks from the input you pick (your interface or mic) onto speaker strips. Audio stays on this Mac. The first recording asks for the microphone. Monitor through your interface — PodParlor does not play the mic back.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PodParlor Project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSTypeIsPackage</key>
+			<true/>
+			<key>CFBundleTypeIconFile</key>
+			<string>PodParlorDocument</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.cougarcalc.podparlor.project</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PodParlor Project (legacy)</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSTypeIsPackage</key>
+			<true/>
+			<key>CFBundleTypeIconFile</key>
+			<string>PodParlorDocument</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.cougarcalc.podlounge.project</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.cougarcalc.podparlor.project</string>
+			<key>UTTypeDescription</key>
+			<string>PodParlor Project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+				<string>public.composite-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>podparlor</string>
+				</array>
+			</dict>
+		</dict>
 		<dict>
 			<key>UTTypeIdentifier</key>
 			<string>com.cougarcalc.podlounge.depot-asset</string>
@@ -39,6 +94,27 @@
 			<array>
 				<string>public.data</string>
 			</array>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.cougarcalc.podlounge.project</string>
+			<key>UTTypeDescription</key>
+			<string>PodParlor Project (legacy)</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+				<string>public.composite-content</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>podlounge</string>
+				</array>
+			</dict>
 		</dict>
 	</array>
 </dict>

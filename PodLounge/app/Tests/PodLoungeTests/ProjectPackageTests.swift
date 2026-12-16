@@ -341,9 +341,13 @@ private func expect<T: Error & Equatable>(
 
 @Test func pickedLocationsResolveInsideThePackageExtension() throws {
     let show = URL(fileURLWithPath: "/tmp/My Show")
-    #expect(ProjectPackage.directoryURL(forPickedURL: show).lastPathComponent == "My Show.podlounge")
-    let already = URL(fileURLWithPath: "/tmp/My Show.podlounge")
+    #expect(ProjectPackage.directoryURL(forPickedURL: show).lastPathComponent == "My Show.podparlor")
+    let already = URL(fileURLWithPath: "/tmp/My Show.podparlor")
     #expect(ProjectPackage.directoryURL(forPickedURL: already).path == already.path)
+    let legacy = URL(fileURLWithPath: "/tmp/My Show.podlounge")
+    #expect(ProjectPackage.directoryURL(forPickedURL: legacy).path == legacy.path)
+    let doubled = URL(fileURLWithPath: "/tmp/My Show.podparlor.podparlor")
+    #expect(ProjectPackage.directoryURL(forPickedURL: doubled).lastPathComponent == "My Show.podparlor")
 
     let scratch = try Scratch()
     defer { scratch.cleanup() }
