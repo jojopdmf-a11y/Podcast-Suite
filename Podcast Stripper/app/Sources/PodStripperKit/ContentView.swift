@@ -4,14 +4,36 @@ import UniformTypeIdentifiers
 
 public struct StripperRootView: View {
     @ObservedObject var model: StripperLoungeModel
-    @StateObject private var runner = EngineRunner()
+    @StateObject private var runner: EngineRunner
     @State private var inputFile: URL?
 
     public init(model: StripperLoungeModel) {
         self.model = model
+        _runner = StateObject(wrappedValue: EngineRunner())
+    }
+
+    init(model: StripperLoungeModel, runner: EngineRunner) {
+        self.model = model
+        _runner = StateObject(wrappedValue: runner)
     }
 
     private var lounge: Bool { model.chrome == .lounge }
+
+    private var showingStemLanes: Bool {
+        lounge && model.namingVisible && model.namingRows.isEmpty == false
+    }
+
+    /// Before a split the lounge zone only has a floor and grows with the window.
+    /// After a split the floor keeps a thin source row and readable lanes.
+    /// Past three stems the extra lanes scroll, so the floor does not push the cards off screen.
+    /// The zone still grows with the window; the stem board cannot pull it shorter.
+    private var dropZoneMinHeight: CGFloat {
+        if lounge == false { return 168 }
+        if showingStemLanes {
+            return StripStemLayout.minimumPanelHeight(laneCount: model.namingRows.count)
+        }
+        return 64
+    }
 
     private var activeInput: URL? {
         lounge ? model.inputURL : inputFile
@@ -56,7 +78,7 @@ public struct StripperRootView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("stripper.fallback")
                 }
-                if let result = runner.result {
+                if lounge == false, let result = runner.result {
                     resultRow(result)
                 }
                 if let error = runner.errorMessage {
@@ -66,6 +88,9 @@ public struct StripperRootView: View {
                 footerBrand
             }
             .padding(lounge ? 10 : 24)
+        }
+        .background {
+            StripSlotMarker(identifier: "stripper.column").allowsHitTesting(false)
         }
         .environment(\.kitLounge, lounge)
         .preferredColorScheme(.dark)
@@ -163,10 +188,12 @@ public struct StripperRootView: View {
         ZStack {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(StripperTheme.panel)
-            // Fake “waveform” atmosphere
-            WaveformBackdrop()
-                .opacity(isDropTargeted ? 0.55 : 0.28)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            if showingStemLanes == false {
+                // Fake “waveform” atmosphere. Hidden once the real stem lanes are up.
+                WaveformBackdrop()
+                    .opacity(isDropTargeted ? 0.55 : 0.28)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
 
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(
@@ -175,6 +202,23 @@ public struct StripperRootView: View {
                 )
                 .shadow(color: (isDropTargeted ? StripperTheme.lime : StripperTheme.cyan).opacity(0.4), radius: isDropTargeted ? 12 : 6)
 
+            if showingStemLanes {
+                StripStemBoard(
+                    sourceURL: model.inputURL,
+                    sourceTitle: model.inputTitle.isEmpty ? "Source" : model.inputTitle,
+                    lanes: model.namingRows.map {
+                        StripStemLane(id: $0.id, url: $0.sourceURL, name: $0.roleLabel, role: $0.roleLabel)
+                    },
+                    playhead: model.previewPlayhead?() ?? 0,
+                    epoch: model.previewEpoch,
+                    isPreviewing: { model.isPreviewing?($0) ?? false },
+                    onToggle: { model.previewToggle?($0) },
+                    onSeek: { model.previewSeek?($0) }
+                )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
             VStack(spacing: 10) {
                 Image(systemName: "waveform")
                     .font(.system(size: lounge ? 22 : 40, weight: .light))
@@ -226,12 +270,17 @@ public struct StripperRootView: View {
                 }
             }
             .padding(20)
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: lounge ? 64 : 168)
-        .onTapGesture {
+        .frame(maxWidth: .infinity, minHeight: dropZoneMinHeight)
+        .layoutPriority(showingStemLanes ? 1 : 0)
+        .background {
+            DropZoneSlotMarker().allowsHitTesting(false)
+        }
+        .modifier(StripDropOpenModifier(enabled: showingStemLanes == false) {
             guard model.sourceLocked == false, runner.isRunning == false else { return }
             pickInput()
-        }
+        })
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: handleDrop)
         .animation(.easeOut(duration: 0.18), value: isDropTargeted)
     }
@@ -404,13 +453,17 @@ public struct StripperRootView: View {
                 .frame(height: 8)
             }
 
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: loungeFinishedResult == nil ? .firstTextBaseline : .center) {
                 Text(runner.message.uppercased())
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .tracking(0.6)
                     .foregroundStyle(StripperTheme.textPrimary)
+                    .lineLimit(loungeFinishedResult == nil ? nil : 2)
+                    .minimumScaleFactor(loungeFinishedResult == nil ? 1 : 0.85)
                 Spacer(minLength: 8)
-                if showElapsedClock {
+                if let result = loungeFinishedResult {
+                    finderButton(for: result)
+                } else if showElapsedClock {
                     Text(runner.elapsedLabel)
                         .font(.system(size: 13, weight: .bold, design: .monospaced))
                         .foregroundStyle(StripperTheme.lime)
@@ -425,18 +478,26 @@ public struct StripperRootView: View {
                 Text("First open can take a few minutes and about 2 GB. Stay on Wi-Fi. Homebrew is not required.")
                     .font(.system(size: 11, weight: .medium, design: .rounded))
                     .foregroundStyle(StripperTheme.textSecondary)
-            } else if runner.result != nil, runner.elapsedSeconds > 0 {
-                Text("Finished in \(runner.elapsedLabel).")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(StripperTheme.textSecondary)
-            } else {
-                Text(runner.setup.message)
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(StripperTheme.textSecondary)
+            } else if loungeFinishedResult == nil {
+                if runner.result != nil, runner.elapsedSeconds > 0 {
+                    Text("Finished in \(runner.elapsedLabel).")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(StripperTheme.textSecondary)
+                } else {
+                    Text(runner.setup.message)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(StripperTheme.textSecondary)
+                }
             }
         }
         .padding(16)
         .stripperPanel()
+    }
+
+    /// Lounge, after a split: one card, with Show in Finder on the saved line.
+    private var loungeFinishedResult: EngineResult? {
+        guard lounge, runner.isRunning == false, runner.isPreparingEngine == false else { return nil }
+        return runner.result
     }
 
     private var progressValue: Double {
@@ -475,6 +536,7 @@ public struct StripperRootView: View {
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .tracking(0.8)
                 .foregroundStyle(StripperTheme.textPrimary)
+                .accessibilityIdentifier("stripper.tracksReady")
             if runner.elapsedSeconds > 0 {
                 Text("·")
                     .foregroundStyle(StripperTheme.textSecondary)
@@ -487,6 +549,9 @@ public struct StripperRootView: View {
         }
         .padding(14)
         .stripperPanel(glow: true)
+        .background {
+            StripSlotMarker(identifier: "stripper.tracksReady.slot").allowsHitTesting(false)
+        }
     }
 
     private func errorPanel(_ error: String) -> some View {
@@ -536,12 +601,18 @@ public struct StripperRootView: View {
             }
             .buttonStyle(StripperGhostButtonStyle())
             .accessibilityIdentifier("stripper.showInFinder")
+            .background {
+                StripSlotMarker(identifier: "stripper.showInFinder.slot").allowsHitTesting(false)
+            }
         } else {
             Button("SHOW IN FINDER") {
                 NSWorkspace.shared.activateFileViewerSelecting([result.outputDir])
             }
             .buttonStyle(StripperPrimaryButtonStyle(compact: true))
             .accessibilityIdentifier("stripper.showInFinder")
+            .background {
+                StripSlotMarker(identifier: "stripper.showInFinder.slot").allowsHitTesting(false)
+            }
         }
     }
 
@@ -606,7 +677,7 @@ public struct StripperRootView: View {
                 .foregroundStyle(StripperTheme.cyan)
             ForEach(model.namingRows.indices, id: \.self) { index in
                 HStack(spacing: 8) {
-                    if showsStripperPreview {
+                    if StripperLoungeModel.showsNamingCardPlayButton(chrome: model.chrome), showsStripperPreview {
                         stripperPreviewButton(
                             url: model.namingRows[index].sourceURL,
                             identifier: "stripper.preview.\(index)"
@@ -799,6 +870,31 @@ public struct StripperRootView: View {
     private func restoreOutputFolder() {
         if let path = UserDefaults.standard.string(forKey: "lastOutputFolder") {
             outputFolder = URL(fileURLWithPath: path)
+        }
+    }
+}
+
+/// Invisible stand-in for the drop zone's frame. Tests read it. It does not draw or take clicks.
+struct DropZoneSlotMarker: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier("stripper.dropZone.slot")
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+private struct StripDropOpenModifier: ViewModifier {
+    var enabled: Bool
+    var action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onTapGesture(perform: action)
+        } else {
+            content
         }
     }
 }

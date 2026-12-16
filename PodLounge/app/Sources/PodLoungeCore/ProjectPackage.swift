@@ -8,6 +8,8 @@ import Foundation
 /// Not thread-safe. Call it from one actor (the app uses the main actor).
 public final class ProjectPackage {
     public let rootURL: URL
+    /// `theValet` or `depot`. Chosen when the package is opened or created. Not renamed later.
+    public let mediaFolderName: String
     public var manifest: ProjectManifest
     public private(set) var missingAssetIDs: Set<String>
     public private(set) var mismatchedAssetIDs: Set<String>
@@ -34,10 +36,16 @@ public final class ProjectPackage {
         loadedInfoFileName: String? = nil
     ) {
         self.rootURL = rootURL
+        self.mediaFolderName = MediaLayout.folderName(in: rootURL)
         self.manifest = manifest
         self.missingAssetIDs = missingAssetIDs
         self.mismatchedAssetIDs = mismatchedAssetIDs
         self.loadedInfoFileName = loadedInfoFileName
+    }
+
+    /// `theValet/originals`, `depot/results`, and so on, for this project only.
+    public func mediaDirectory(for kind: AssetKind) -> String {
+        "\(mediaFolderName)/\(kind.mediaSubdirectory)"
     }
 
     /// The project info file on disk. After Open this is the file that was read
@@ -124,7 +132,7 @@ public final class ProjectPackage {
 
     /// Walks up from a picked file or folder to the project that contains it.
     /// A folder counts only when its own root has a Lounge info file. Files
-    /// inside `depot`, `workspaces`, or `recovery` are never that file.
+    /// inside `theValet`, `depot`, `workspaces`, or `recovery` are never that file.
     public static func locateRoot(from picked: URL) -> URL? {
         let fm = FileManager.default
         var current = picked.standardizedFileURL
@@ -265,7 +273,7 @@ public final class ProjectPackage {
         let ext = Self.storageExtension(for: source)
         let display = Self.sanitizedDisplayName(displayName ?? Self.displayName(for: source))
         let fileName = try allocateDepotFileName(displayName: display, ext: ext, kind: kind)
-        let relativePath = "\(kind.depotDirectory)/\(fileName)"
+        let relativePath = "\(mediaDirectory(for: kind))/\(fileName)"
         let destination = try Self.locate(relativePath: relativePath, kind: kind, in: rootURL)
         if fm.fileExists(atPath: destination.path) {
             throw PackageError.importFailed("A file in TheValet already uses that name.")
@@ -318,7 +326,7 @@ public final class ProjectPackage {
         return asset
     }
 
-    /// Copies a rendered file into `depot/results` under `displayName`.
+    /// Copies a rendered file into this project's results folder under `displayName`.
     /// The source file is only read. Existing depot files are not renamed.
     ///
     /// Selection is left alone unless `select` is true. Saving a leveled file
@@ -430,7 +438,7 @@ public final class ProjectPackage {
         }
     }
 
-    /// Moves a file from this project's `recovery/` folder into `depot/results`
+    /// Moves a file from this project's `recovery/` folder into its results folder
     /// under a new name. Does not overwrite an existing result or change the
     /// selected depot file. The source is only renamed, not loaded into RAM.
     @discardableResult
@@ -460,7 +468,7 @@ public final class ProjectPackage {
         let ext = Self.storageExtension(for: resolved)
         let display = Self.sanitizedDisplayName(displayName)
         let fileName = try allocateDepotFileName(displayName: display, ext: ext, kind: .result)
-        let relativePath = "\(AssetKind.result.depotDirectory)/\(fileName)"
+        let relativePath = "\(mediaDirectory(for: .result))/\(fileName)"
         let destination = try Self.locate(relativePath: relativePath, kind: .result, in: rootURL)
         if fm.fileExists(atPath: destination.path) {
             throw PackageError.operationFailed("A file in TheValet already uses that name.")
@@ -570,7 +578,7 @@ public final class ProjectPackage {
 
     /// Package-root JSON only. Order: name-matched file, then `manifest.json`,
     /// then exactly one other root JSON that has `formatVersion`. Never looks
-    /// in `depot`, `recovery`, or `workspaces`.
+    /// in `theValet`, `depot`, `recovery`, or `workspaces`.
     static func resolveInfoFile(in root: URL) -> URL? {
         let files = rootJSONFiles(in: root)
         let matchedName = PackageLayout.infoFileName(forPackage: root)
@@ -617,7 +625,7 @@ public final class ProjectPackage {
         return (try? decoder.decode(ManifestHeader.self, from: data)) != nil
     }
 
-    /// `depot`, `workspaces`, and `recovery` (and the depot child folders) are
+    /// `theValet`, `depot`, `workspaces`, and `recovery` (and the audio child folders) are
     /// never a project root, so a JSON file inside them cannot win Open.
     private static func isReservedPackageChild(_ url: URL) -> Bool {
         let name = url.lastPathComponent.folding(
@@ -625,7 +633,7 @@ public final class ProjectPackage {
             locale: Locale(identifier: "en_US_POSIX")
         )
         switch name {
-        case "depot", "originals", "results", "workspaces", "recovery":
+        case "thevalet", "depot", "originals", "results", "workspaces", "recovery":
             return true
         default:
             return false
@@ -811,9 +819,10 @@ public final class ProjectPackage {
         if parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) {
             throw PackageError.pathEscapesPackage(raw)
         }
-        let expected = kind.depotDirectory.split(separator: "/").map(String.init)
-        guard parts[0] == expected[0], parts[1] == expected[1] else {
-            throw PackageError.malformedManifest("Asset path is outside \(kind.depotDirectory).")
+        guard MediaLayout.folderNames.contains(parts[0]), parts[1] == kind.mediaSubdirectory else {
+            throw PackageError.malformedManifest(
+                "Asset path is outside \(MediaLayout.currentFolder)/\(kind.mediaSubdirectory)."
+            )
         }
         let fileName = parts[2]
         guard isSafeDepotFileName(fileName) else {
@@ -967,7 +976,7 @@ public final class ProjectPackage {
             let existing = URL(fileURLWithPath: asset.relativePath).lastPathComponent
             if Self.caseFold(existing) == needle { return true }
         }
-        let directory = Self.appending(kind.depotDirectory, to: rootURL)
+        let directory = Self.appending(mediaDirectory(for: kind), to: rootURL)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
             return false
         }

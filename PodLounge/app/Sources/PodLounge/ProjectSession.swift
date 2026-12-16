@@ -58,6 +58,10 @@ final class ProjectSession: ObservableObject {
     private var recentList = RecentProjectList()
     private var recentDefaults: UserDefaults?
     private var promptingClose = false
+    private var promptingStripperLeave = false
+    private var unaddedStripperSplit: PendingStripperSplit?
+    /// Unit tests pass the button the user would have pressed. Nil uses the dialog.
+    var stripperLeaveChoiceForTesting: (() -> StripperLeaveChoice)?
     private var savedName = ""
     private var savedProjectNotes = ""
     /// Manifest field last loaded or saved. Nil means the file omitted `projectNotes`.
@@ -132,7 +136,7 @@ final class ProjectSession: ObservableObject {
     func toggleDepotPlayback(_ asset: DepotAsset) {
         guard !navigationLocked else { return }
         if depotPlayer.playingAssetID == asset.id {
-            stopDepotPlayback()
+            depotPlayer.stop()
             return
         }
         guard health(of: asset) == .present,
@@ -154,15 +158,16 @@ final class ProjectSession: ObservableObject {
     }
 
     func stopDepotPlayback() {
-        depotPlayer.stop()
+        depotPlayer.stopAndResetPlayhead()
     }
 
     /// TheStrip source or stem. The same player as a Valet row, so only one preview runs.
+    /// Pausing keeps the shared playhead. The next play starts there.
     func toggleStripperPreview(_ url: URL) {
         guard !navigationLocked else { return }
         let key = DepotPreviewPlayer.key(for: url)
         if depotPlayer.playingAssetID == key {
-            stopDepotPlayback()
+            depotPlayer.pauseKeepingPlayhead()
             return
         }
         endTrimmerPlayback?()
@@ -190,6 +195,9 @@ final class ProjectSession: ObservableObject {
     /// Opens a card. Ignored while a Limiter export is still writing.
     func openWorkspace(_ workspace: WorkspaceID) {
         guard !navigationLocked else { return }
+        if workspace != activeWorkspace {
+            guard confirmUnaddedStripperLeave() else { return }
+        }
         activeWorkspace = workspace
     }
 
@@ -275,6 +283,7 @@ final class ProjectSession: ObservableObject {
             presentNewPanel()
             return
         }
+        guard confirmUnaddedStripperLeave() else { return }
         let panel = NSSavePanel()
         panel.title = "Save Lounge Project As"
         panel.prompt = "Save As"
@@ -413,6 +422,7 @@ final class ProjectSession: ObservableObject {
     func leaveWorkspace() {
         guard fixer.requestLeave() else { return }
         guard !navigationLocked else { return }
+        guard confirmUnaddedStripperLeave() else { return }
         stopDepotPlayback()
         if activeWorkspace == .limiter {
             endLimiterPlayback?()
@@ -581,6 +591,54 @@ final class ProjectSession: ObservableObject {
         model.namingMessage = nil
         model.revealURLs = []
         model.askDiscardNaming = false
+    }
+
+    func setUnaddedStripperSplit(
+        sourceName: String,
+        trackCount: Int,
+        add: @escaping () -> Bool,
+        discard: @escaping () -> Void
+    ) {
+        unaddedStripperSplit = PendingStripperSplit(
+            sourceName: sourceName,
+            trackCount: trackCount,
+            add: add,
+            discard: discard
+        )
+    }
+
+    func clearUnaddedStripperSplit() {
+        unaddedStripperSplit = nil
+    }
+
+    /// Add, discard, or stay. Cancel leaves TheStrip as it is.
+    /// The naming card's Close button does not come through here, so it keeps its own discard dialog.
+    @discardableResult
+    func confirmUnaddedStripperLeave() -> Bool {
+        guard let pending = unaddedStripperSplit, pending.trackCount > 0 else { return true }
+        guard activeWorkspace == .stripper else { return true }
+        guard StripperLeaveCopy.shouldPrompt(inStripper: true, trackCount: pending.trackCount) else { return true }
+        if promptingStripperLeave { return false }
+        promptingStripperLeave = true
+        defer { promptingStripperLeave = false }
+        let choice = askUnaddedStripperLeave(pending)
+        var ticket = StripperLeaveTicket()
+        guard let plan = ticket.resolve(choice) else { return false }
+        let proceed = StripperLeave.apply(plan, add: pending.add, discard: pending.discard)
+        if proceed {
+            unaddedStripperSplit = nil
+        }
+        return proceed
+    }
+
+    private func askUnaddedStripperLeave(_ pending: PendingStripperSplit) -> StripperLeaveChoice {
+        if let stripperLeaveChoiceForTesting {
+            return stripperLeaveChoiceForTesting()
+        }
+        if UITestMode.enabled {
+            return .leaveWithoutAdding
+        }
+        return StripperLeavePrompt.ask(sourceName: pending.sourceName, trackCount: pending.trackCount)
     }
 
     func revealStripperFinder(_ model: StripperLoungeModel) {
@@ -1021,6 +1079,13 @@ final class ProjectSession: ObservableObject {
         }
     }
 
+    private struct PendingStripperSplit {
+        var sourceName: String
+        var trackCount: Int
+        var add: () -> Bool
+        var discard: () -> Void
+    }
+
     private enum CloseKind {
         case quit
         case closeWindow
@@ -1041,10 +1106,11 @@ final class ProjectSession: ObservableObject {
     @discardableResult
     private func confirmClose(kind: CloseKind) -> Bool {
         if promptingClose { return false }
-        let policy = closePolicy
-        guard policy.shouldPrompt else { return true }
         promptingClose = true
         defer { promptingClose = false }
+        guard confirmUnaddedStripperLeave() else { return false }
+        let policy = closePolicy
+        guard policy.shouldPrompt else { return true }
         let choice: UnsavedChoice = UITestMode.enabled ? .dontSave : UnsavedCloseAlert.ask(policy)
         let plan = UnsavedClose.decide(policy: policy, choice: choice)
         guard plan.proceed else { return false }

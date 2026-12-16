@@ -85,7 +85,7 @@ import Testing
     let storedObject = try JSONSerialization.jsonObject(with: storedData) as? [String: Any]
     let storedSpeaker = ((storedObject?["speakers"] as? [[String: Any]])?.first)?["path"] as? String
     let storedSource = storedObject?["source"] as? String
-    #expect(storedSpeaker?.hasPrefix("depot/results/") == true)
+    #expect(storedSpeaker?.hasPrefix("theValet/results/") == true)
     #expect(storedSource == source.relativePath)
     let storedText = String(decoding: storedData, as: UTF8.self)
     #expect(storedText.contains(speaker.path) == false)
@@ -162,7 +162,7 @@ import Testing
     #expect(package.manifest.assets.count == before)
     #expect(package.readStripperGroups().isEmpty)
     #expect(try results(package).isEmpty)
-    let partials = try FileManager.default.contentsOfDirectory(atPath: package.rootURL.appendingPathComponent("depot/results").path)
+    let partials = try FileManager.default.contentsOfDirectory(atPath: package.rootURL.appendingPathComponent("theValet/results").path)
     #expect(partials.filter { $0.hasSuffix(".partial") }.isEmpty)
 }
 
@@ -248,6 +248,6 @@ private func expect<T: Error & Equatable>(_ expected: T, _ body: () throws -> Vo
 }
 
 private func results(_ package: ProjectPackage) throws -> [String] {
-    try FileManager.default.contentsOfDirectory(atPath: package.rootURL.appendingPathComponent("depot/results").path)
+    try FileManager.default.contentsOfDirectory(atPath: package.rootURL.appendingPathComponent("theValet/results").path)
         .filter { $0.hasPrefix(".") == false }
 }

@@ -46,6 +46,18 @@ struct StripperWorkspaceView: View {
         .onReceive(session.depotPlayer.$playingAssetID) { _ in
             model.previewEpoch += 1
         }
+        .onReceive(session.depotPlayer.$playhead) { _ in
+            model.previewEpoch += 1
+        }
+        .onChange(of: model.namingVisible) { _, _ in
+            publishUnaddedSplit()
+        }
+        .onChange(of: model.namingRows.count) { _, _ in
+            publishUnaddedSplit()
+        }
+        .onChange(of: model.inputTitle) { _, _ in
+            publishUnaddedSplit()
+        }
         .onDisappear {
             model.stopPreview?()
         }
@@ -92,9 +104,36 @@ struct StripperWorkspaceView: View {
         model.isPreviewing = { url in
             session.isStripperPreviewing(url)
         }
+        model.previewSeek = { time in
+            session.depotPlayer.seek(to: time)
+        }
+        model.previewPlayhead = {
+            session.depotPlayer.playhead
+        }
         model.stopPreview = {
             session.stopDepotPlayback()
         }
+        publishUnaddedSplit()
+    }
+
+    private func publishUnaddedSplit() {
+        guard model.namingVisible, model.namingRows.isEmpty == false else {
+            session.clearUnaddedStripperSplit()
+            return
+        }
+        let name = model.inputTitle
+        let count = model.namingRows.count
+        session.setUnaddedStripperSplit(
+            sourceName: name,
+            trackCount: count,
+            add: {
+                session.addStripperTracks(model)
+                return model.namingVisible == false
+            },
+            discard: {
+                session.discardStripperNaming(model)
+            }
+        )
     }
 
     private func refreshInput() {

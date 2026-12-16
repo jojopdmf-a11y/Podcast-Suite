@@ -14,7 +14,7 @@ extension ProjectPackage {
         return (try? JSONDecoder().decode(StripperWorkspaceFile.self, from: data))?.groups ?? []
     }
 
-    /// Copies every track into `depot/results` and stores `speakers.json` beside
+    /// Copies every track into this project's results folder and stores `speakers.json` beside
     /// the workspace, not as a depot file. Selection is never changed.
     /// A failure before the project file is saved leaves no new tracks and no metadata.
     public func importStripperGroup(
@@ -160,7 +160,7 @@ extension ProjectPackage {
         let ext = Self.storageExtension(for: source)
         let display = Self.sanitizedDisplayName(track.displayName)
         let fileName = try allocateDepotFileName(displayName: display, ext: ext, kind: .result)
-        let relativePath = "\(AssetKind.result.depotDirectory)/\(fileName)"
+        let relativePath = "\(mediaDirectory(for: .result))/\(fileName)"
         let destination = try Self.locate(relativePath: relativePath, kind: .result, in: rootURL)
         let partial = destination.appendingPathExtension("partial")
         if fm.fileExists(atPath: partial.path) {

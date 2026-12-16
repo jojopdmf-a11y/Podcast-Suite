@@ -67,6 +67,10 @@ public final class StripperLoungeModel: ObservableObject {
     public var previewToggle: ((URL) -> Void)?
     public var isPreviewing: ((URL) -> Bool)?
     public var stopPreview: (() -> Void)?
+    /// Moves the shared playhead. A playing stem continues from the new time.
+    public var previewSeek: ((Double) -> Void)?
+    /// Seconds. Nil until the Lounge wires the shared previewer.
+    public var previewPlayhead: (() -> Double)?
     /// Bumped when the shared previewer changes, so the play buttons redraw.
     @Published public var previewEpoch = 0
     /// Lounge room bar opens the same Mac and Settings sheets as the standalone header.
@@ -86,6 +90,11 @@ public final class StripperLoungeModel: ObservableObject {
     /// Play buttons exist only in the Lounge, and only when a previewer was supplied.
     public static func showsPreviewButton(chrome: StripperChrome, previewToggleIsSet: Bool) -> Bool {
         chrome == .lounge && previewToggleIsSet
+    }
+
+    /// The naming card is names only. Preview lives on the stem lanes.
+    public static func showsNamingCardPlayButton(chrome _: StripperChrome) -> Bool {
+        false
     }
 
     public var saveToLabel: String {
