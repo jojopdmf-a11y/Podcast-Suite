@@ -409,6 +409,79 @@ public final class ProducerLoungeModel: ObservableObject {
     public func retargetTake(from oldURL: URL, to newURL: URL, assetID: String) {
         session.retargetTake(from: oldURL, to: newURL, assetID: assetID)
     }
+
+    public var prepareForExport: (@MainActor (_ report: @escaping @MainActor (Double, String) -> Void) async throws -> Void)? {
+        get { session.prepareForExport }
+        set { session.prepareForExport = newValue }
+    }
+
+    public func deckNoiseVoices() -> [DeckNoiseVoice] {
+        session.voices.map { voice in
+            DeckNoiseVoice(
+                id: voice.id,
+                enabled: voice.noiseReductionEnabled && voice.isStereo == false,
+                position: voice.noiseReductionPosition,
+                assetID: voice.depotAssetID,
+                fileURL: voice.fileURL,
+                isStereo: voice.isStereo
+            )
+        }
+    }
+
+    public func deckNoiseSampleRate() -> Double {
+        session.sampleRate
+    }
+
+    public func copyDeckNoiseSamples(id: Int) -> [Float]? {
+        guard let index = session.voices.firstIndex(where: { $0.id == id }),
+              session.voices[index].isStereo == false else { return nil }
+        return session.engine.copyVoiceSamples(at: index)
+    }
+
+    public func setDeckNoiseProgress(id: Int, fraction: Double?) {
+        var next = session.noiseReductionProgress
+        if let fraction {
+            next[id] = min(1, max(0, fraction))
+        } else {
+            next.removeValue(forKey: id)
+        }
+        session.noiseReductionProgress = next
+    }
+
+    public func installDeckNoise(id: Int, samples: [Float]) {
+        guard let index = session.voices.firstIndex(where: { $0.id == id }),
+              session.voices[index].isStereo == false else { return }
+        session.engine.installCleanedVoice(at: index, samples: samples)
+    }
+
+    public func clearDeckNoise(id: Int) {
+        guard let index = session.voices.firstIndex(where: { $0.id == id }) else { return }
+        session.engine.clearCleanedVoice(at: index)
+        setDeckNoiseProgress(id: id, fraction: nil)
+    }
+
+    public func noteDeckNoiseFailure(_ message: String) {
+        if session.isRecording { return }
+        session.status = message
+    }
+}
+
+public struct DeckNoiseVoice: Sendable, Equatable {
+    public var id: Int
+    public var enabled: Bool
+    public var position: Float
+    public var assetID: String?
+    public var fileURL: URL?
+    public var isStereo: Bool
+
+    public init(id: Int, enabled: Bool, position: Float, assetID: String?, fileURL: URL?, isStereo: Bool) {
+        self.id = id
+        self.enabled = enabled
+        self.position = position
+        self.assetID = assetID
+        self.fileURL = fileURL
+        self.isStereo = isStereo
+    }
 }
 
 public struct ProducerDeskView: View {

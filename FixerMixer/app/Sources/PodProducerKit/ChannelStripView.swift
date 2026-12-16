@@ -820,6 +820,84 @@ private struct StripRecessedPlate: View {
 }
 
 /// Strip ON/BYP. Same 28×26 slot as `BypassToggle`. Master and DSP ALL keep that control.
+/// Compact NR switch in the strip header. The strength slider sits in a popover
+/// so the fader, meters, and pan stay where they are.
+private struct NoiseReductionStripControl: View {
+    @Binding var enabled: Bool
+    @Binding var position: Float
+    var progress: Double?
+    @State private var showStrength = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button {
+                enabled.toggle()
+                if enabled { showStrength = true }
+            } label: {
+                DSPBevelPillLabel(
+                    title: "NR",
+                    lit: enabled,
+                    kind: .lime,
+                    fontSize: 8,
+                    fixedSize: CGSize(width: 26, height: 18)
+                )
+                .overlay(alignment: .bottom) {
+                    if let progress, enabled, progress < 0.999 {
+                        GeometryReader { geo in
+                            Rectangle()
+                                .fill(MixerTheme.bgBottom.opacity(0.85))
+                                .frame(width: geo.size.width * min(1, max(0, progress)), height: 2)
+                        }
+                        .frame(height: 2)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("decks.nr")
+            .help(enabled
+                  ? "Noise reduction is on. Click to hear the original. The cleaned copy stays."
+                  : "Noise reduction is off. Click to clean this voice.")
+
+            if enabled {
+                Button {
+                    showStrength = true
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(MixerTheme.lime)
+                        .frame(width: 14, height: 18)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("decks.nr.strength")
+                .help("Noise reduction strength, from Light to Strong")
+                .popover(isPresented: $showStrength, arrowEdge: .top) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Noise reduction")
+                            .font(.system(size: 12, weight: .semibold))
+                        Slider(
+                            value: Binding(
+                                get: { Double(position) },
+                                set: { position = Float($0) }
+                            ),
+                            in: 0...1
+                        )
+                        .accessibilityIdentifier("decks.nr.slider")
+                        HStack {
+                            Text("Light")
+                            Spacer()
+                            Text("Strong")
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(14)
+                    .frame(width: 220)
+                }
+            }
+        }
+    }
+}
+
 private struct StripBypassPill: View {
     @Binding var bypass: Bool
 
@@ -895,6 +973,10 @@ struct ChannelStripView: View {
     var onReorderTargeted: ((Bool) -> Void)? = nil
     /// Lounge tightens the gaps so a full window shows the pan. Standalone leaves this off.
     var compactVertical: Bool = false
+    /// Lounge mono strips only. Standalone leaves this off, so the control is not on the desk.
+    var showsNoiseReduction: Bool = false
+    /// 0…1 while this strip is being cleaned. Nil when idle.
+    var noiseProgress: Double? = nil
     @Environment(\.kitLounge) private var kitLounge
 
     /// 15% narrower than the original 156pt desk.
@@ -936,6 +1018,25 @@ struct ChannelStripView: View {
                 HStack(alignment: .center, spacing: 4) {
                     channelNameLabel
                     Spacer(minLength: 2)
+                    if showsNoiseReduction, channel.isStereo == false {
+                        NoiseReductionStripControl(
+                            enabled: Binding(
+                                get: { channel.noiseReductionEnabled },
+                                set: {
+                                    channel.noiseReductionEnabled = $0
+                                    onChange()
+                                }
+                            ),
+                            position: Binding(
+                                get: { channel.noiseReductionPosition },
+                                set: {
+                                    channel.noiseReductionPosition = min(1, max(0, $0))
+                                    onChange()
+                                }
+                            ),
+                            progress: noiseProgress
+                        )
+                    }
                     SelectChannelButton(isSelected: isSelected, chrome: .bevel, action: onSelect)
                         .help("Select this channel for the waveform timeline")
                 }

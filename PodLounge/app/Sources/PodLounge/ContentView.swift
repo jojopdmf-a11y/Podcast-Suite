@@ -147,9 +147,10 @@ struct ContentView: View {
         .alert("Third-Party Notices", isPresented: noticesIsPresented) {
             Button("Show LGPL Text") { LAMENotice.openCopying() }
             Button("LAME Website") { LAMENotice.openWebsite() }
+            Button("Show RNNoise License") { RNNoiseNotice.openCopying() }
             Button("OK", role: .cancel) {}
         } message: {
-            Text(LAMENotice.summary)
+            Text(LAMENotice.summary + "\n\n" + RNNoiseNotice.summary)
         }
     }
 

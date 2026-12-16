@@ -1,0 +1,227 @@
+import Foundation
+import PodLoungeCore
+import PodProducerKit
+
+/// Cleans mono voice tracks into the open `.podlounge` package.
+/// Playback keeps the original until the copy is ready, then the mixer crossfades.
+@MainActor
+final class DeckNoiseCoordinator {
+    private struct Job {
+        var token: UUID
+        var task: Task<Void, Never>
+        var progress: Double
+    }
+
+    private var jobs: [String: Job] = [:]
+    private var applied: [Int: DeckNoiseFingerprint] = [:]
+    private var failures: [String: String] = [:]
+
+    func sync(model: ProducerLoungeModel, projectRoot: URL?) {
+        guard let projectRoot else {
+            projectClosing(projectRoot: nil)
+            return
+        }
+        let voices = model.deckNoiseVoices().filter { $0.isStereo == false }
+        let present = Set(voices.compactMap { DeckNoiseStore.cacheKey(assetID: $0.assetID, fileURL: $0.fileURL) })
+        for key in jobs.keys where present.contains(key) == false {
+            cancel(key: key, projectRoot: projectRoot)
+        }
+        var progress: [Int: Double] = [:]
+        for voice in voices {
+            guard let key = DeckNoiseStore.cacheKey(assetID: voice.assetID, fileURL: voice.fileURL),
+                  let fileURL = voice.fileURL,
+                  let source = DeckNoiseFingerprint.source(of: fileURL) else {
+                if voice.enabled { model.clearDeckNoise(id: voice.id) }
+                continue
+            }
+            let saved = DeckNoiseStore.savedFingerprint(projectRoot: projectRoot, key: key)
+            let ready = saved?.matchesSource(bytes: source.bytes, modifiedMilliseconds: source.modifiedMilliseconds) == true
+            if voice.enabled, ready {
+                if applied[voice.id] != saved {
+                    installCached(model: model, voice: voice, projectRoot: projectRoot, key: key, fingerprint: saved)
+                }
+                failures[key] = nil
+            } else if voice.enabled {
+                if applied[voice.id] != nil {
+                    model.clearDeckNoise(id: voice.id)
+                    applied[voice.id] = nil
+                }
+                if failures[key] == nil {
+                    start(
+                        model: model,
+                        voice: voice,
+                        projectRoot: projectRoot,
+                        key: key,
+                        sourceBytes: source.bytes,
+                        sourceModified: source.modifiedMilliseconds
+                    )
+                }
+                if let job = jobs[key] {
+                    progress[voice.id] = job.progress
+                }
+            } else if ready == false, jobs[key] == nil {
+                applied[voice.id] = nil
+            }
+            if voice.enabled == false {
+                failures[key] = nil
+                model.setDeckNoiseProgress(id: voice.id, fraction: nil)
+            }
+        }
+        for voice in voices where voice.enabled {
+            if let fraction = progress[voice.id] {
+                model.setDeckNoiseProgress(id: voice.id, fraction: fraction)
+            } else if jobs[DeckNoiseStore.cacheKey(assetID: voice.assetID, fileURL: voice.fileURL) ?? ""] == nil {
+                model.setDeckNoiseProgress(id: voice.id, fraction: nil)
+            }
+        }
+    }
+
+    func waitForExport(
+        model: ProducerLoungeModel,
+        projectRoot: URL?,
+        report: @escaping @MainActor (Double, String) -> Void
+    ) async throws {
+        guard let projectRoot else { return }
+        sync(model: model, projectRoot: projectRoot)
+        while jobs.isEmpty == false {
+            let values = jobs.values.map(\.progress)
+            let fraction = values.isEmpty ? 1 : values.reduce(0, +) / Double(values.count)
+            let count = jobs.count
+            report(fraction, count == 1 ? "Cleaning noise…" : "Cleaning noise on \(count) tracks…")
+            try await Task.sleep(nanoseconds: 80_000_000)
+            try Task.checkCancellation()
+        }
+        let voices = model.deckNoiseVoices().filter { $0.enabled && $0.isStereo == false }
+        for voice in voices {
+            guard let fileURL = voice.fileURL,
+                  let key = DeckNoiseStore.cacheKey(assetID: voice.assetID, fileURL: fileURL),
+                  let source = DeckNoiseFingerprint.source(of: fileURL) else { continue }
+            if let message = failures[key] {
+                throw NoiseReductionError.resampleFailed(message)
+            }
+            guard let saved = DeckNoiseStore.savedFingerprint(projectRoot: projectRoot, key: key),
+                  saved.matchesSource(bytes: source.bytes, modifiedMilliseconds: source.modifiedMilliseconds) else {
+                throw NoiseReductionError.resampleFailed("A voice track is still waiting for noise reduction.")
+            }
+        }
+        report(1, "Cleaning noise…")
+    }
+
+    func projectClosing(projectRoot: URL?) {
+        for key in Array(jobs.keys) {
+            jobs[key]?.task.cancel()
+        }
+        jobs.removeAll()
+        applied.removeAll()
+        DeckNoiseStore.deleteAllPartials(projectRoot: projectRoot)
+    }
+
+    private func installCached(
+        model: ProducerLoungeModel,
+        voice: DeckNoiseVoice,
+        projectRoot: URL,
+        key: String,
+        fingerprint: DeckNoiseFingerprint?
+    ) {
+        guard let fingerprint else { return }
+        do {
+            let samples = try DeckNoiseStore.readCleaned(projectRoot: projectRoot, key: key)
+            guard samples.isEmpty == false else { return }
+            model.installDeckNoise(id: voice.id, samples: samples)
+            applied[voice.id] = fingerprint
+            model.setDeckNoiseProgress(id: voice.id, fraction: nil)
+        } catch {
+            failures[key] = error.localizedDescription
+        }
+    }
+
+    private func start(
+        model: ProducerLoungeModel,
+        voice: DeckNoiseVoice,
+        projectRoot: URL,
+        key: String,
+        sourceBytes: Int64,
+        sourceModified: Int64
+    ) {
+        if jobs[key] != nil { return }
+        guard let samples = model.copyDeckNoiseSamples(id: voice.id), samples.isEmpty == false else { return }
+        let rate = model.deckNoiseSampleRate()
+        let token = UUID()
+        let voiceID = voice.id
+        DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+        let task = Task.detached(priority: .userInitiated) { [samples, rate, projectRoot, key, sourceBytes, sourceModified] in
+            let partial = DeckNoiseStore.partialURL(projectRoot: projectRoot, key: key)
+            do {
+                let cleaned = try NoiseReduction.clean(samples: samples, sampleRate: rate, progress: { fraction in
+                    Task { @MainActor in
+                        guard var job = self.jobs[key], job.token == token else { return }
+                        job.progress = fraction
+                        self.jobs[key] = job
+                        model.setDeckNoiseProgress(id: voiceID, fraction: fraction)
+                    }
+                }, isCancelled: { Task.isCancelled })
+                if Task.isCancelled {
+                    DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+                    await MainActor.run {
+                        if self.jobs[key]?.token == token { self.jobs[key] = nil }
+                    }
+                    return
+                }
+                let fingerprint = DeckNoiseFingerprint(
+                    sourceBytes: sourceBytes,
+                    sourceModifiedMilliseconds: sourceModified,
+                    frames: cleaned.count,
+                    sampleRate: rate
+                )
+                try DeckNoiseStore.commit(
+                    samples: cleaned,
+                    sampleRate: rate,
+                    fingerprint: fingerprint,
+                    projectRoot: projectRoot,
+                    key: key
+                )
+                await MainActor.run {
+                    guard self.jobs[key]?.token == token else {
+                        DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+                        return
+                    }
+                    self.jobs[key] = nil
+                    self.failures[key] = nil
+                    model.installDeckNoise(id: voiceID, samples: cleaned)
+                    self.applied[voiceID] = fingerprint
+                    model.setDeckNoiseProgress(id: voiceID, fraction: nil)
+                }
+            } catch NoiseReductionError.cancelled {
+                DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+                await MainActor.run {
+                    if self.jobs[key]?.token == token { self.jobs[key] = nil }
+                }
+            } catch is CancellationError {
+                DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+                await MainActor.run {
+                    if self.jobs[key]?.token == token { self.jobs[key] = nil }
+                }
+            } catch {
+                DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+                await MainActor.run {
+                    guard self.jobs[key]?.token == token else { return }
+                    self.jobs[key] = nil
+                    self.failures[key] = error.localizedDescription
+                    model.setDeckNoiseProgress(id: voiceID, fraction: nil)
+                    model.noteDeckNoiseFailure(error.localizedDescription)
+                }
+            }
+            if FileManager.default.fileExists(atPath: partial.path) {
+                DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+            }
+        }
+        jobs[key] = Job(token: token, task: task, progress: 0)
+        model.setDeckNoiseProgress(id: voice.id, fraction: 0)
+    }
+
+    private func cancel(key: String, projectRoot: URL) {
+        jobs[key]?.task.cancel()
+        jobs[key] = nil
+        DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
+    }
+}

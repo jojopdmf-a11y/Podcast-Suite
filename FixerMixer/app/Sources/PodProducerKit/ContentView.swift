@@ -957,7 +957,9 @@ struct ContentView: View {
                 onReorderTargeted: { targeted in
                     reorderDropID = targeted ? id : (reorderDropID == id ? nil : reorderDropID)
                 },
-                compactVertical: session.compactLoungeStrips
+                compactVertical: session.compactLoungeStrips,
+                showsNoiseReduction: chrome == .lounge,
+                noiseProgress: session.noiseReductionProgress[id]
             )
         } else if let index = session.stereos.firstIndex(where: { $0.id == id }) {
             ChannelStripView(

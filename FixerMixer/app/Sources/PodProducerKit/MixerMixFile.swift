@@ -87,6 +87,10 @@ enum MixerMixFile {
         var inputChannel: Int?
         /// Linked partner by speaker number (mono only). Older mixes omit this.
         var linkedPeerSpeakerNumber: Int?
+        /// Older mixes omit this. Missing means off.
+        var noiseReductionEnabled: Bool?
+        /// Older mixes omit this. Missing means the middle of the slider.
+        var noiseReductionPosition: Float?
     }
 
     struct Comp: Codable {
@@ -174,7 +178,9 @@ enum MixerMixFile {
             dspOrder: ch.dspOrder.map(\.rawValue),
             muteSpans: ch.muteSpans,
             inputChannel: ch.inputChannel,
-            linkedPeerSpeakerNumber: peerSpeakerNumber
+            linkedPeerSpeakerNumber: peerSpeakerNumber,
+            noiseReductionEnabled: ch.isStereo ? nil : ch.noiseReductionEnabled,
+            noiseReductionPosition: ch.isStereo ? nil : ch.noiseReductionPosition
         )
     }
 
@@ -252,6 +258,11 @@ enum MixerMixFile {
         }
         ch.muteSpans = snap.muteSpans ?? []
         ch.inputChannel = snap.inputChannel
+        if ch.isStereo == false {
+            ch.noiseReductionEnabled = snap.noiseReductionEnabled ?? false
+            let position = snap.noiseReductionPosition ?? 0.5
+            ch.noiseReductionPosition = min(1, max(0, position))
+        }
     }
 
     @MainActor

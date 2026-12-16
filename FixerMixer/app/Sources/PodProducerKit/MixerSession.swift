@@ -314,6 +314,10 @@ struct ChannelStripState: Identifiable, Equatable {
     var muteSpans: [MuteSpan] = []
     /// Other mono strip id when DSP + fader + mute are linked. Stereo beds never use this.
     var linkedPeerID: Int? = nil
+    /// Lounge noise reduction. Off until the user turns it on. Stereo beds ignore it.
+    var noiseReductionEnabled: Bool = false
+    /// Strength slider, 0 = Light … 1 = Strong. Middle is the default.
+    var noiseReductionPosition: Float = 0.5
 
     static let musicID = 1000
     static let masterID = 2000
@@ -344,6 +348,8 @@ struct ChannelStripState: Identifiable, Equatable {
             && lhs.inputChannel == rhs.inputChannel
             && lhs.muteSpans == rhs.muteSpans
             && lhs.linkedPeerID == rhs.linkedPeerID
+            && lhs.noiseReductionEnabled == rhs.noiseReductionEnabled
+            && lhs.noiseReductionPosition == rhs.noiseReductionPosition
     }
 
     mutating func clampInputGain() {
@@ -492,6 +498,10 @@ final class MixerSession: ObservableObject {
     /// Lounge tightens strip spacing so a full window reaches the pan without scrolling.
     /// Standalone leaves this off.
     var compactLoungeStrips = false
+    /// 0…1 while a mono strip is being cleaned. Missing means idle.
+    @Published var noiseReductionProgress: [Int: Double] = [:]
+    /// Lounge sets this so an export waits until cleaning finishes.
+    var prepareForExport: (@MainActor (_ report: @escaping @MainActor (Double, String) -> Void) async throws -> Void)?
     /// Fires after a strip leaves the session so the Lounge can save TheDecks.
     var onStructureChanged: (() -> Void)?
     /// Name in the microphone-denied status. Standalone is TheDecks. Lounge sets its own.
@@ -2083,7 +2093,36 @@ final class MixerSession: ObservableObject {
         status = "Exporting…"
         busyProgress = 0
         busyProgressLabel = "Exporting"
-        syncParamsToEngine()
+        let prepare = prepareForExport
+        Task { @MainActor in
+            if let prepare {
+                self.status = "Cleaning noise…"
+                self.busyProgress = 0
+                self.busyProgressLabel = "Cleaning noise"
+                do {
+                    try await prepare { fraction, label in
+                        self.busyProgress = fraction
+                        self.busyProgressLabel = label
+                        self.status = label
+                    }
+                } catch {
+                    self.isBouncing = false
+                    self.busyProgress = nil
+                    self.busyProgressLabel = nil
+                    self.status = error.localizedDescription
+                    return
+                }
+            }
+            guard self.isBouncing else { return }
+            self.status = "Exporting…"
+            self.busyProgress = 0
+            self.busyProgressLabel = "Exporting"
+            self.syncParamsToEngine()
+            self.startBounce(folder: folder, plan: plan)
+        }
+    }
+
+    private func startBounce(folder: URL, plan: MixerEngine.BounceWritePlan) {
         Task.detached(priority: .userInitiated) { [engine] in
             do {
                 let result = try engine.bounce(to: folder, plan: plan) { fraction in
