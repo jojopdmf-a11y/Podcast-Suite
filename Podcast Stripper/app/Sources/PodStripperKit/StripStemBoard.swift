@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import SwiftUI
 
@@ -9,10 +10,18 @@ enum StripStemLayout {
     /// Vertical padding around the board inside the drop zone.
     static let verticalInset: CGFloat = 12
 
-    /// Shortest lounge panel that can show a thin source row and one readable lane per stem.
+    /// How many stems still fit the Lounge column at the 28 pt floor.
+    /// Past this, the naming card is tall enough that a 28 pt floor for every
+    /// lane pushes the cards under the window. Those extra lanes scroll.
+    static let lanesBeforeScroll = 3
+
+    /// Shortest lounge panel that can show a thin source row and readable lanes.
     static func minimumPanelHeight(laneCount: Int) -> CGFloat {
-        let count = CGFloat(max(laneCount, 1))
-        return verticalInset + sourceRowHeight + count * minimumLaneHeight
+        let count = max(laneCount, 1)
+        if count <= lanesBeforeScroll {
+            return verticalInset + sourceRowHeight + CGFloat(count) * minimumLaneHeight
+        }
+        return verticalInset + sourceRowHeight + minimumLaneHeight
     }
 
     /// Source stays thin. Lanes split the rest evenly and the pieces add up to `innerHeight`.
@@ -23,6 +32,23 @@ enum StripStemLayout {
         let lane = (inner - source) / CGFloat(laneCount)
         return (source, lane)
     }
+
+    /// Equal lanes when they stay readable. Otherwise lock each lane at the floor and scroll.
+    static func lanePlan(innerHeight: CGFloat, laneCount: Int, showsSource: Bool) -> StripLanePlan {
+        let split = rowHeights(innerHeight: innerHeight, laneCount: laneCount, showsSource: showsSource)
+        let scrolls = laneCount > lanesBeforeScroll && split.lane + 0.01 < minimumLaneHeight
+        if scrolls {
+            let source = showsSource ? min(sourceRowHeight, max(0, innerHeight)) : 0
+            return StripLanePlan(source: source, lane: minimumLaneHeight, scrolls: true)
+        }
+        return StripLanePlan(source: split.source, lane: split.lane, scrolls: false)
+    }
+}
+
+struct StripLanePlan: Equatable {
+    var source: CGFloat
+    var lane: CGFloat
+    var scrolls: Bool
 }
 
 enum StripPlayhead {
@@ -152,84 +178,22 @@ struct StripStemBoard: View {
     var body: some View {
         let urls = loadURLs
         GeometryReader { geo in
-            let rows = StripStemLayout.rowHeights(
+            let plan = StripStemLayout.lanePlan(
                 innerHeight: geo.size.height,
                 laneCount: lanes.count,
                 showsSource: sourceURL != nil
             )
-            let sourceHeight = rows.source
-            let laneHeight = rows.lane
             let timeline = timelineDuration
-            HStack(spacing: 6) {
-                VStack(spacing: 0) {
-                    if let sourceURL {
-                        playButton(
-                            url: sourceURL,
-                            color: StripperTheme.textSecondary,
-                            height: sourceHeight,
-                            identifier: "stripper.preview.source"
-                        )
-                    }
-                    ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
-                        playButton(
-                            url: lane.url,
-                            color: Self.color(role: lane.role, index: index),
-                            height: laneHeight,
-                            identifier: "stripper.preview.lane.\(index)"
-                        )
-                    }
-                }
-                .frame(width: buttonWidth)
-
-                GeometryReader { waveGeo in
-                    let nameAndWave = max(1, waveGeo.size.width - lengthWidth - 6)
-                    let waveWidth = max(1, nameAndWave - nameWidth - 6)
-                    let waveOrigin = nameWidth + 6
-                    ZStack(alignment: .topLeading) {
-                        VStack(spacing: 0) {
-                            if sourceURL != nil {
-                                labelRow(
-                                    name: sourceTitle,
-                                    peaks: loaded[sourceURL?.path ?? ""]?.peaks ?? [],
-                                    color: StripperTheme.textSecondary.opacity(0.55),
-                                    faded: true,
-                                    height: sourceHeight,
-                                    clock: Self.clock(loaded[sourceURL?.path ?? ""]?.duration ?? 0),
-                                    nameIdentifier: "stripper.input"
-                                )
-                            }
-                            ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
-                                labelRow(
-                                    name: lane.name,
-                                    peaks: loaded[lane.url.path]?.peaks ?? [],
-                                    color: Self.color(role: lane.role, index: index),
-                                    faded: false,
-                                    height: laneHeight,
-                                    clock: Self.clock(loaded[lane.url.path]?.duration ?? 0),
-                                    nameIdentifier: nil
-                                )
-                            }
-                        }
-                        Rectangle()
-                            .fill(Color.white.opacity(0.92))
-                            .frame(width: 1.5, height: waveGeo.size.height)
-                            .offset(x: waveOrigin + waveWidth * StripPlayhead.fraction(time: playhead, duration: timeline))
-                            .allowsHitTesting(false)
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                guard let time = StripPlayhead.time(
-                                    atX: value.location.x,
-                                    waveformOrigin: waveOrigin,
-                                    waveformWidth: waveWidth,
-                                    duration: timeline
-                                ) else { return }
-                                onSeek(time)
-                            }
-                    )
-                }
+            if plan.scrolls {
+                scrollingBoard(width: geo.size.width, height: geo.size.height, plan: plan, timeline: timeline)
+            } else {
+                filledBoard(
+                    width: geo.size.width,
+                    height: geo.size.height,
+                    sourceHeight: plan.source,
+                    laneHeight: plan.lane,
+                    timeline: timeline
+                )
             }
         }
         .accessibilityElement(children: .contain)
@@ -263,6 +227,192 @@ struct StripStemBoard: View {
         return loaded.values.map(\.duration).max() ?? 0
     }
 
+    private func filledBoard(
+        width: CGFloat,
+        height: CGFloat,
+        sourceHeight: CGFloat,
+        laneHeight: CGFloat,
+        timeline: Double
+    ) -> some View {
+        HStack(spacing: 6) {
+            VStack(spacing: 0) {
+                if let sourceURL {
+                    playButton(
+                        url: sourceURL,
+                        color: StripperTheme.textSecondary,
+                        height: sourceHeight,
+                        identifier: "stripper.preview.source"
+                    )
+                }
+                ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
+                    playButton(
+                        url: lane.url,
+                        color: Self.color(role: lane.role, index: index),
+                        height: laneHeight,
+                        identifier: "stripper.preview.lane.\(index)"
+                    )
+                }
+            }
+            .frame(width: buttonWidth)
+
+            GeometryReader { waveGeo in
+                let nameAndWave = max(1, waveGeo.size.width - lengthWidth - 6)
+                let waveWidth = max(1, nameAndWave - nameWidth - 6)
+                let waveOrigin = nameWidth + 6
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: 0) {
+                        if sourceURL != nil {
+                            labelRow(
+                                name: sourceTitle,
+                                peaks: loaded[sourceURL?.path ?? ""]?.peaks ?? [],
+                                color: StripperTheme.textSecondary.opacity(0.55),
+                                faded: true,
+                                height: sourceHeight,
+                                clock: Self.clock(loaded[sourceURL?.path ?? ""]?.duration ?? 0),
+                                nameIdentifier: "stripper.input",
+                                slotIdentifier: "stripper.source.slot"
+                            )
+                        }
+                        ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
+                            labelRow(
+                                name: lane.name,
+                                peaks: loaded[lane.url.path]?.peaks ?? [],
+                                color: Self.color(role: lane.role, index: index),
+                                faded: false,
+                                height: laneHeight,
+                                clock: Self.clock(loaded[lane.url.path]?.duration ?? 0),
+                                nameIdentifier: nil,
+                                slotIdentifier: "stripper.lane.slot.\(index)"
+                            )
+                        }
+                    }
+                    Rectangle()
+                        .fill(Color.white.opacity(0.92))
+                        .frame(width: 1.5, height: waveGeo.size.height)
+                        .offset(x: waveOrigin + waveWidth * StripPlayhead.fraction(time: playhead, duration: timeline))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard let time = StripPlayhead.time(
+                                atX: value.location.x,
+                                waveformOrigin: waveOrigin,
+                                waveformWidth: waveWidth,
+                                duration: timeline
+                            ) else { return }
+                            onSeek(time)
+                        }
+                )
+            }
+        }
+        .frame(width: width, height: height, alignment: .top)
+    }
+
+    /// Source stays put. Lanes keep the readable floor and scroll inside the panel.
+    private func scrollingBoard(width: CGFloat, height: CGFloat, plan: StripLanePlan, timeline: Double) -> some View {
+        VStack(spacing: 0) {
+            if let sourceURL {
+                seekRow(
+                    url: sourceURL,
+                    name: sourceTitle,
+                    peaks: loaded[sourceURL.path]?.peaks ?? [],
+                    color: StripperTheme.textSecondary,
+                    waveColor: StripperTheme.textSecondary.opacity(0.55),
+                    faded: true,
+                    height: plan.source,
+                    clock: Self.clock(loaded[sourceURL.path]?.duration ?? 0),
+                    buttonIdentifier: "stripper.preview.source",
+                    nameIdentifier: "stripper.input",
+                    slotIdentifier: "stripper.source.slot",
+                    timeline: timeline,
+                    width: width
+                )
+            }
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    ForEach(Array(lanes.enumerated()), id: \.element.id) { index, lane in
+                        seekRow(
+                            url: lane.url,
+                            name: lane.name,
+                            peaks: loaded[lane.url.path]?.peaks ?? [],
+                            color: Self.color(role: lane.role, index: index),
+                            waveColor: Self.color(role: lane.role, index: index),
+                            faded: false,
+                            height: plan.lane,
+                            clock: Self.clock(loaded[lane.url.path]?.duration ?? 0),
+                            buttonIdentifier: "stripper.preview.lane.\(index)",
+                            nameIdentifier: nil,
+                            slotIdentifier: "stripper.lane.slot.\(index)",
+                            timeline: timeline,
+                            width: width
+                        )
+                    }
+                }
+            }
+            .scrollIndicators(.visible)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(width: width, height: height, alignment: .top)
+    }
+
+    private func seekRow(
+        url: URL,
+        name: String,
+        peaks: [Float],
+        color: Color,
+        waveColor: Color,
+        faded: Bool,
+        height: CGFloat,
+        clock: String,
+        buttonIdentifier: String,
+        nameIdentifier: String?,
+        slotIdentifier: String,
+        timeline: Double,
+        width: CGFloat
+    ) -> some View {
+        let waveArea = max(1, width - buttonWidth - 6)
+        let nameAndWave = max(1, waveArea - lengthWidth - 6)
+        let waveWidth = max(1, nameAndWave - nameWidth - 6)
+        let waveOrigin = nameWidth + 6
+        return HStack(spacing: 6) {
+            playButton(url: url, color: color, height: height, identifier: buttonIdentifier)
+                .frame(width: buttonWidth)
+            ZStack(alignment: .topLeading) {
+                labelRow(
+                    name: name,
+                    peaks: peaks,
+                    color: waveColor,
+                    faded: faded,
+                    height: height,
+                    clock: clock,
+                    nameIdentifier: nameIdentifier,
+                    slotIdentifier: slotIdentifier
+                )
+                Rectangle()
+                    .fill(Color.white.opacity(0.92))
+                    .frame(width: 1.5, height: height)
+                    .offset(x: waveOrigin + waveWidth * StripPlayhead.fraction(time: playhead, duration: timeline))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard let time = StripPlayhead.time(
+                            atX: value.location.x,
+                            waveformOrigin: waveOrigin,
+                            waveformWidth: waveWidth,
+                            duration: timeline
+                        ) else { return }
+                        onSeek(time)
+                    }
+            )
+        }
+        .frame(width: width, height: height, alignment: .leading)
+    }
+
     private func playButton(url: URL, color: Color, height: CGFloat, identifier: String) -> some View {
         let playing = epoch >= 0 && isPreviewing(url)
         return Button {
@@ -287,7 +437,8 @@ struct StripStemBoard: View {
         faded: Bool,
         height: CGFloat,
         clock: String,
-        nameIdentifier: String?
+        nameIdentifier: String?,
+        slotIdentifier: String?
     ) -> some View {
         HStack(spacing: 6) {
             Text(name)
@@ -306,6 +457,11 @@ struct StripStemBoard: View {
                 .frame(width: lengthWidth, alignment: .trailing)
         }
         .frame(height: height)
+        .background {
+            if let slotIdentifier {
+                StripSlotMarker(identifier: slotIdentifier)
+            }
+        }
     }
 
     static func color(role: String, index: Int) -> Color {
@@ -330,6 +486,18 @@ struct StripStemBoard: View {
         }
         return String(format: "%d:%02d", total / 60, total % 60)
     }
+}
+
+struct StripSlotMarker: NSViewRepresentable {
+    var identifier: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        view.identifier = NSUserInterfaceItemIdentifier(identifier)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 private struct OptionalAccessibilityID: ViewModifier {

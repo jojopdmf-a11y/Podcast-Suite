@@ -1,8 +1,10 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import PodLounge
 @testable import PodLoungeCore
+@testable import PodStripperKit
 
 @Test func newProjectsStoreAudioInTheValetFolder() throws {
     let scratch = try Scratch()
@@ -335,6 +337,150 @@ import Testing
         #expect(player.playingAssetID == nil)
         #expect(abs(player.playhead - 0.35) < 0.001)
     }
+}
+
+@Test @MainActor func sixStemLanesFitTheDefaultAndShortLoungeWindows() {
+    // Stripper column measured inside ContentView at the Lounge window sizes,
+    // depot at 332 pt: 1280×840 → 948×743, and the short window 1280×800 → 948×703.
+    let columns: [(name: String, width: CGFloat, height: CGFloat)] = [
+        ("default", 948, 743),
+        ("short", 948, 703),
+    ]
+    for column in columns {
+        let three = loungeStemPanel(width: column.width, height: column.height, lanes: 3)
+        let six = loungeStemPanel(width: column.width, height: column.height, lanes: 6)
+        print("\(column.name) \(fmtPt(column.width))x\(fmtPt(column.height)) three=\(fmtPt(three.panel)) lane=\(fmtPt(three.lane)) six=\(fmtPt(six.panel)) lane=\(fmtPt(six.lane)) scroll=\(six.scrolls) overflow=\(fmtPt(six.overflow))")
+        #expect(three.laneCount == 3)
+        #expect(three.scrolls == false)
+        #expect(three.lane + 0.5 >= StripStemLayout.minimumLaneHeight)
+        #expect(three.finder)
+        #expect(three.tracksReady == false)
+        #expect(three.overflow < 1)
+        #expect(six.laneCount == 6)
+        #expect(six.lane + 0.5 >= StripStemLayout.minimumLaneHeight)
+        #expect(six.finder)
+        #expect(six.tracksReady == false)
+        #expect(six.overflow < 1)
+        #expect(six.overlap == false)
+    }
+    let grown = loungeStemPanel(width: 948, height: 943, lanes: 6)
+    let shortSix = loungeStemPanel(width: 948, height: 703, lanes: 6)
+    #expect(grown.panel > shortSix.panel + 80)
+    #expect(grown.scrolls == false)
+    #expect(grown.lane > StripStemLayout.minimumLaneHeight)
+}
+
+private func fmtPt(_ value: CGFloat) -> String {
+    String(format: "%.1f", value)
+}
+
+private struct LoungeStemMeasure {
+    var panel: CGFloat
+    var lane: CGFloat
+    var laneCount: Int
+    var scrolls: Bool
+    var overflow: CGFloat
+    var finder: Bool
+    var tracksReady: Bool
+    var overlap: Bool
+}
+
+@MainActor
+private func loungeStemPanel(width: CGFloat, height: CGFloat, lanes: Int) -> LoungeStemMeasure {
+    let model = StripperLoungeModel(chrome: .lounge, suiteName: "PodParlor")
+    model.inputURL = URL(fileURLWithPath: "/tmp/Macro Short.wav")
+    model.inputTitle = "Macro Short.wav"
+    model.inputDetail = "File selected in TheValet"
+    model.previewToggle = { _ in }
+    model.isPreviewing = { _ in false }
+    model.previewPlayhead = { 0 }
+    model.namingVisible = true
+    model.namingRows = (0 ..< lanes).map { index in
+        let role = index == lanes - 1 ? "Music & SFX" : "Speaker \(index + 1)"
+        return StripperEditableTrack(
+            id: role,
+            sourceURL: URL(fileURLWithPath: "/tmp/\(role).wav"),
+            roleLabel: role,
+            displayName: role
+        )
+    }
+    let runner = EngineRunner()
+    runner.result = EngineResult(
+        outputDir: URL(fileURLWithPath: "/tmp/strip-out"),
+        tracks: (0 ..< lanes).map { URL(fileURLWithPath: "/tmp/track-\($0).wav") }
+    )
+    runner.elapsedSeconds = 136
+    runner.percent = 100
+    runner.message = "Saved 2 speaker tracks and a music/SFX track. Took 2m 16s."
+    let host = NSHostingView(
+        rootView: StripperRootView(model: model, runner: runner).frame(width: width, height: height)
+    )
+    host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+    host.layoutSubtreeIfNeeded()
+    let panel = loungeFind("stripper.dropZone.slot", in: host)?.bounds.height ?? -1
+    let laneViews = (0 ..< lanes).compactMap { loungeFind("stripper.lane.slot.\($0)", in: host) }
+    let lane = laneViews.map(\.bounds.height).min() ?? -1
+    let frames = laneViews.map { $0.convert($0.bounds, to: host) }.sorted { $0.maxY > $1.maxY }
+    var overlap = false
+    if frames.count >= 2 {
+        for index in 1 ..< frames.count where frames[index].maxY > frames[index - 1].minY + 0.5 {
+            overlap = true
+        }
+    }
+    var overflow: CGFloat = 0
+    func walk(_ view: NSView) {
+        if view !== host, loungeInScroll(view) == false {
+            let frame = view.convert(view.bounds, to: host)
+            if frame.maxY > host.bounds.height + 1 { overflow = max(overflow, frame.maxY - host.bounds.height) }
+            if frame.minY < -1 { overflow = max(overflow, -frame.minY) }
+        }
+        for child in view.subviews where (child is NSClipView) == false {
+            walk(child)
+        }
+    }
+    walk(host)
+    let scrolls = loungeHasScroll(host)
+    let finder = loungeFind("stripper.showInFinder.slot", in: host) != nil
+    let tracksReady = loungeFind("stripper.tracksReady.slot", in: host) != nil
+    return LoungeStemMeasure(
+        panel: panel,
+        lane: lane,
+        laneCount: laneViews.count,
+        scrolls: scrolls,
+        overflow: overflow,
+        finder: finder,
+        tracksReady: tracksReady,
+        overlap: overlap
+    )
+}
+
+@MainActor
+private func loungeFind(_ identifier: String, in view: NSView) -> NSView? {
+    if view.identifier?.rawValue == identifier { return view }
+    for child in view.subviews {
+        if let found = loungeFind(identifier, in: child) { return found }
+    }
+    return nil
+}
+
+@MainActor
+private func loungeHasScroll(_ view: NSView) -> Bool {
+    if view is NSScrollView { return true }
+    return view.subviews.contains { loungeHasScroll($0) }
+}
+
+@MainActor
+private func loungeInScroll(_ view: NSView) -> Bool {
+    var current = view.superview
+    while let node = current {
+        if node is NSClipView { return true }
+        current = node.superview
+    }
+    return false
 }
 
 private func previewWAV(frames: Int, rate: Int) -> Data {
