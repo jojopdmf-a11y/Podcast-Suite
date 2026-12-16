@@ -42,6 +42,7 @@ final class ProjectSession: ObservableObject {
     /// Open Recent, newest first. Missing folders are left off.
     @Published private(set) var recentProjectURLs: [URL] = []
     let fixer = ProducerLoungeModel(suiteName: ClubPodNaming.product)
+    private let deckNoise = DeckNoiseCoordinator()
 
     var navigationLocked: Bool { limiterExporting || stripperRunning || fixerRecording || trimmerExporting }
     /// New and Open wait out a split or an export. A recording take does not use this lock.
@@ -81,10 +82,18 @@ final class ProjectSession: ObservableObject {
             self?.fixerRecording = recording
         }
         fixer.onParametersSynced = { [weak self] in
-            self?.fixerRevision += 1
+            guard let self else { return }
+            self.fixerRevision += 1
+            self.deckNoise.sync(model: self.fixer, projectRoot: self.package?.rootURL)
         }
         fixer.onStructureChanged = { [weak self] in
-            self?.persistFixerSession()
+            guard let self else { return }
+            self.persistFixerSession()
+            self.deckNoise.sync(model: self.fixer, projectRoot: self.package?.rootURL)
+        }
+        fixer.prepareForExport = { [weak self] report in
+            guard let self else { return }
+            try await self.deckNoise.waitForExport(model: self.fixer, projectRoot: self.package?.rootURL, report: report)
         }
         fixer.onTakesReady = { [weak self] urls in
             self?.absorbFixerTakes(urls)
@@ -245,12 +254,16 @@ final class ProjectSession: ObservableObject {
 
     /// Quit, including from the Dock. A clean idle project quits with no alert.
     func allowQuit() -> Bool {
-        confirmClose(kind: .quit)
+        let ok = confirmClose(kind: .quit)
+        if ok { deckNoise.projectClosing(projectRoot: package?.rootURL) }
+        return ok
     }
 
     /// Red close button. Cancel leaves the window open.
     func allowWindowClose() -> Bool {
-        confirmClose(kind: .closeWindow)
+        let ok = confirmClose(kind: .closeWindow)
+        if ok { deckNoise.projectClosing(projectRoot: package?.rootURL) }
+        return ok
     }
 
     func saveShowingError() {
@@ -871,6 +884,9 @@ final class ProjectSession: ObservableObject {
 
     private func adopt(_ package: ProjectPackage, keepWorkspace: Bool = false) {
         let rootChanged = self.package?.rootURL != package.rootURL
+        if rootChanged {
+            deckNoise.projectClosing(projectRoot: self.package?.rootURL)
+        }
         let workspace = keepWorkspace ? activeWorkspace : nil
         if activeWorkspace == .limiter, workspace != .limiter {
             endLimiterPlayback?()

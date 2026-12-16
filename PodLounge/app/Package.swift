@@ -17,10 +17,14 @@ let package = Package(
         .package(path: "../../LilLeveler/LilLevelerKit"),
         .package(path: "../../Podcast Stripper/PodStripperKit"),
         .package(path: "../../FixerMixer/PodProducerKit"),
+        .package(path: "../../ThirdParty/rnnoise"),
     ],
     targets: [
         .target(
             name: "PodLoungeCore",
+            dependencies: [
+                .product(name: "RNNoise", package: "RNNoise"),
+            ],
             path: "Sources/PodLoungeCore"
         ),
         .executableTarget(

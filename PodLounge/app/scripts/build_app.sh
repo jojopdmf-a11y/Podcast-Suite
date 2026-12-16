@@ -31,6 +31,7 @@ cp "$BIN" "$APP/Contents/MacOS/PodLounge"
 cp "$ROOT/app/Info.plist" "$APP/Contents/Info.plist"
 chmod +x "$APP/Contents/MacOS/PodLounge"
 install_lame "$APP"
+cp "$(cd "$ROOT/.." && pwd)/ThirdParty/rnnoise/COPYING" "$APP/Contents/Resources/RNNoise-COPYING.txt"
 
 # Same engine source, lockfile, and uv the standalone app bundles. The installed
 # environment stays in ~/Library/Application Support/CougarCalc/Podcast Stripper.

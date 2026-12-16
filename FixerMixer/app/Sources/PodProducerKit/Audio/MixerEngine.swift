@@ -59,6 +59,12 @@ final class MixerEngine: @unchecked Sendable {
     private let waveformBinCount = 2048
 
     private var voiceMuteSpans: [[MuteSpan]] = []
+    /// Parallel to `voiceBuffers`. Empty until a cleaned copy is ready. Stereo beds are never here.
+    private var voiceClean: [[Float]] = []
+    private var voiceNROn: [Bool] = []
+    private var voiceNRWet: [Float] = []
+    /// 0…1 crossfade onto a cleaned copy that just became ready. Export ignores this and uses 1.
+    private var voiceNRFade: [Float] = []
     private var recording = false
     /// Live input tap for strip meters without writing takes (Record Standby).
     private var inputMetering = false
@@ -374,6 +380,7 @@ final class MixerEngine: @unchecked Sendable {
         autoBalancer.reset()
         masterComp.reset()
         voiceMuteSpans = Array(repeating: [], count: voiceCount)
+        resetNoiseReductionLocked(count: voiceCount)
         let snapVoices = voiceBuffers
         let snapStereos = stereoBuffers
         let snapChannels = stereoChannelCounts
@@ -438,6 +445,7 @@ final class MixerEngine: @unchecked Sendable {
         autoBalancer.reset()
         masterComp.reset()
         voiceMuteSpans = Array(repeating: [], count: n)
+        resetNoiseReductionLocked(count: n)
         lock.unlock()
         rebuildWaveformCache()
     }
@@ -454,6 +462,10 @@ final class MixerEngine: @unchecked Sendable {
         p.configure(sampleRate: sampleRate)
         processors.append(p)
         voiceMuteSpans.append([])
+        voiceClean.append([])
+        voiceNROn.append(false)
+        voiceNRWet.append(NoiseReductionMix.wet(position: 0.5))
+        voiceNRFade.append(0)
         autoBalancer.resize(to: voiceCount)
         lock.unlock()
         rebuildWaveformCache()
@@ -477,6 +489,105 @@ final class MixerEngine: @unchecked Sendable {
             stereoProcessors[i].configure(sampleRate: rate)
             stereoProcessors[i].reset()
         }
+    }
+
+    private func resetNoiseReductionLocked(count: Int) {
+        let n = max(0, count)
+        voiceClean = Array(repeating: [], count: n)
+        voiceNROn = Array(repeating: false, count: n)
+        voiceNRWet = Array(repeating: NoiseReductionMix.wet(position: 0.5), count: n)
+        voiceNRFade = Array(repeating: 0, count: n)
+    }
+
+    private func syncNoiseReductionLocked(_ voices: [ChannelStripState]) {
+        while voiceNROn.count < voices.count {
+            voiceNROn.append(false)
+            voiceNRWet.append(NoiseReductionMix.wet(position: 0.5))
+            voiceNRFade.append(0)
+            voiceClean.append([])
+        }
+        if voiceNROn.count > voices.count {
+            let extra = voiceNROn.count - voices.count
+            voiceNROn.removeLast(extra)
+            voiceNRWet.removeLast(extra)
+            voiceNRFade.removeLast(extra)
+            if voiceClean.count > voices.count { voiceClean.removeLast(voiceClean.count - voices.count) }
+        }
+        while voiceClean.count < voices.count { voiceClean.append([]) }
+        for i in voices.indices {
+            let on = voices[i].noiseReductionEnabled && voices[i].isStereo == false
+            voiceNROn[i] = on
+            voiceNRWet[i] = NoiseReductionMix.wet(position: voices[i].noiseReductionPosition)
+        }
+    }
+
+    /// Original sample, or the live wet blend once a cleaned copy is ready.
+    /// Off is the original immediately. `fade` only eases the first switch onto the cleaned copy.
+    private func blendedVoiceSample(index: Int, head: Int, voices: [[Float]]) -> Float {
+        let original: Float = (index < voices.count && head < voices[index].count) ? voices[index][head] : 0
+        guard index < voiceNROn.count, voiceNROn[index],
+              index < voiceClean.count, head < voiceClean[index].count,
+              voiceClean[index].isEmpty == false else { return original }
+        let wet = index < voiceNRWet.count ? voiceNRWet[index] : 0
+        let fade = index < voiceNRFade.count ? voiceNRFade[index] : 1
+        return NoiseReductionMix.sample(original: original, cleaned: voiceClean[index][head], wet: wet, fade: fade)
+    }
+
+    private func advanceNoiseReductionFadeLocked() {
+        let step = Float(1 / max(1, NoiseReductionMix.crossfadeSeconds * sampleRate))
+        let n = min(voiceNRFade.count, voiceNROn.count)
+        for i in 0..<n where voiceNROn[i] && voiceNRFade[i] < 1 {
+            voiceNRFade[i] = min(1, voiceNRFade[i] + step)
+        }
+    }
+
+    /// A copy of the mono buffer the strip is playing. Empty when that strip has no audio.
+    func copyVoiceSamples(at index: Int) -> [Float]? {
+        lock.lock()
+        guard voiceBuffers.indices.contains(index) else {
+            lock.unlock()
+            return nil
+        }
+        let shared = voiceBuffers[index]
+        lock.unlock()
+        if shared.isEmpty { return [] }
+        var copy: [Float] = []
+        copy.reserveCapacity(shared.count)
+        copy.append(contentsOf: shared)
+        return copy
+    }
+
+    /// Installs a cleaned copy the same length as the strip. The crossfade starts at silence-to-clean,
+    /// meaning the original is still what you hear until `advanceNoiseReductionFadeLocked` eases over.
+    func installCleanedVoice(at index: Int, samples: [Float]) {
+        var cleaned = samples
+        lock.lock()
+        guard voiceBuffers.indices.contains(index) else {
+            lock.unlock()
+            return
+        }
+        let need = voiceBuffers[index].count
+        lock.unlock()
+        if need > 0 {
+            if cleaned.count < need {
+                cleaned.append(contentsOf: repeatElement(0, count: need - cleaned.count))
+            } else if cleaned.count > need {
+                cleaned.removeLast(cleaned.count - need)
+            }
+        }
+        lock.lock()
+        while voiceClean.count <= index { voiceClean.append([]) }
+        while voiceNRFade.count <= index { voiceNRFade.append(0) }
+        voiceClean[index] = cleaned
+        voiceNRFade[index] = 0
+        lock.unlock()
+    }
+
+    func clearCleanedVoice(at index: Int) {
+        lock.lock()
+        if voiceClean.indices.contains(index) { voiceClean[index] = [] }
+        if voiceNRFade.indices.contains(index) { voiceNRFade[index] = 0 }
+        lock.unlock()
     }
 
     func voiceHasAudio(at index: Int) -> Bool {
@@ -504,6 +615,10 @@ final class MixerEngine: @unchecked Sendable {
         if stemNames.indices.contains(index) { stemNames.remove(at: index) }
         if processors.indices.contains(index) { processors.remove(at: index) }
         if voiceMuteSpans.indices.contains(index) { voiceMuteSpans.remove(at: index) }
+        if voiceClean.indices.contains(index) { voiceClean.remove(at: index) }
+        if voiceNROn.indices.contains(index) { voiceNROn.remove(at: index) }
+        if voiceNRWet.indices.contains(index) { voiceNRWet.remove(at: index) }
+        if voiceNRFade.indices.contains(index) { voiceNRFade.remove(at: index) }
         voiceCount = voiceBuffers.count
         var nextMap: [Int: Int] = [:]
         for (voiceIndex, hwCh) in recordMap where voiceIndex != index {
@@ -665,6 +780,7 @@ final class MixerEngine: @unchecked Sendable {
             processors[i].dspOrder = voices[i].dspOrder
             processors[i].configure(sampleRate: sampleRate)
         }
+        syncNoiseReductionLocked(voices)
         while stereoProcessors.count < stereos.count {
             var p = ChannelProcessor(isStereo: true, hasVoiceFX: false)
             p.configure(sampleRate: sampleRate)
@@ -845,7 +961,7 @@ final class MixerEngine: @unchecked Sendable {
                         self.scratchMuted[c] = false
                     }
                     for c in 0..<voiceN {
-                        var sample: Float = (c < voices.count && head < voices[c].count) ? voices[c][head] : 0
+                        var sample = self.blendedVoiceSample(index: c, head: head, voices: voices)
                         let armedSilent = liveRecord && c < self.armedFlags.count && self.armedFlags[c]
                         if armedSilent {
                             // Armed strips are written from the input tap and stay silent in the mix.
@@ -879,7 +995,7 @@ final class MixerEngine: @unchecked Sendable {
                         )
                     }
                     for c in 0..<voiceN {
-                        var sample: Float = (c < voices.count && head < voices[c].count) ? voices[c][head] : 0
+                        var sample = self.blendedVoiceSample(index: c, head: head, voices: voices)
                         if liveRecord, c < self.armedFlags.count, self.armedFlags[c] {
                             sample = 0
                         } else {
@@ -947,6 +1063,7 @@ final class MixerEngine: @unchecked Sendable {
                             }
                         }
                     }
+                    self.advanceNoiseReductionFadeLocked()
                     head += 1
                 }
                 // Master bus compressor → output fader
@@ -1236,6 +1353,9 @@ final class MixerEngine: @unchecked Sendable {
         let stereoN = stereos.count
         let voiceMuteSpansCopy = voiceMuteSpans
         let stereoMuteSpansCopy = stereoMuteSpans
+        let cleanBuffers = voiceClean
+        let nrEnabled = voiceNROn
+        let nrWet = voiceNRWet
         let fade = MuteSpanStore.fadeFrames(sampleRate: sr)
         lock.unlock()
 
@@ -1266,6 +1386,15 @@ final class MixerEngine: @unchecked Sendable {
         let anySolo = procs.contains(where: \.solo) || stereoProcs.contains(where: \.solo)
         let progressStep = max(1, total / 100)
 
+        func blendedExportSample(_ c: Int, _ head: Int) -> Float {
+            let original: Float = (c < voices.count && head < voices[c].count) ? voices[c][head] : 0
+            guard c < nrEnabled.count, nrEnabled[c],
+                  c < cleanBuffers.count, head < cleanBuffers[c].count,
+                  cleanBuffers[c].isEmpty == false else { return original }
+            let wet = c < nrWet.count ? nrWet[c] : 0
+            return NoiseReductionMix.sample(original: original, cleaned: cleanBuffers[c][head], wet: wet, fade: 1)
+        }
+
         for head in 0..<total {
             var busL: Float = 0
             var busR: Float = 0
@@ -1276,7 +1405,7 @@ final class MixerEngine: @unchecked Sendable {
             var levels = [Float](repeating: 0, count: voiceN)
             var muted = [Bool](repeating: false, count: voiceN)
             for c in 0..<voiceN {
-                var sample: Float = (c < voices.count && head < voices[c].count) ? voices[c][head] : 0
+                var sample = blendedExportSample(c, head)
                 let spans = c < voiceMuteSpansCopy.count ? voiceMuteSpansCopy[c] : []
                 sample *= MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fade)
                 muted[c] = procs[c].mute || (anySolo && !procs[c].solo)
@@ -1287,7 +1416,7 @@ final class MixerEngine: @unchecked Sendable {
             }
             let autoGains = balancer.process(levels: levels, muted: muted, sampleRate: sr)
             for c in 0..<voiceN {
-                let sample: Float = (c < voices.count && head < voices[c].count) ? voices[c][head] : 0
+                let sample = blendedExportSample(c, head)
                 pre = 0; post = 0
                 let g = autoGains.indices.contains(c) ? autoGains[c] : 1
                 let gained = procs[c].inputGained(sample)
@@ -1966,6 +2095,11 @@ final class MixerEngine: @unchecked Sendable {
             longest = buf.count
         }
         voiceBuffers = voices
+        for item in session.armed {
+            let index = item.voiceIndex
+            if voiceClean.indices.contains(index) { voiceClean[index] = [] }
+            if voiceNRFade.indices.contains(index) { voiceNRFade[index] = 0 }
+        }
         if longest > frameCount {
             ensureCapacityLocked(longest)
         } else if longest > 0 {
