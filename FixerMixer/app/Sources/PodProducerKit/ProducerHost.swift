@@ -290,7 +290,7 @@ public final class ProducerLoungeModel: ObservableObject {
         self.suiteName = suiteName
         let session = MixerSession()
         self.session = session
-        session.permissionAppName = "Lounge"
+        session.permissionAppName = "PodParlor"
         session.permissionSuiteName = suiteName
         session.protectTakeUntilStop = true
         session.suppressExportReveal = true

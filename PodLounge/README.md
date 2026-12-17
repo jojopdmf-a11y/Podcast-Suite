@@ -1,15 +1,15 @@
-# Pod Lounge
+# PodParlor
 
-Pod Lounge is the project home for Stripper, Fixer, Trimmer, and Limiter. This build is a native macOS shell plus a self-contained project folder. The four cards open inside the same window. Limiter hosts the real PodLeveler UI and can save a leveled file into TheValet. Stripper, Fixer, and Trimmer do not process audio, and nothing here launches the other apps.
+PodParlor is the project home. The hub screen is called Lounge. The rooms are TheStrip, TheDecks, TheCut, and TheRoof, and they open inside the same window. A new project is one `.podparlor` package (a folder Finder shows as a single file). An older `.podlounge` folder still opens and is not renamed, moved, or converted. Limiter hosts the real PodLeveler UI and can save a leveled file into TheValet.
 
 Placeholder names (Stripper, Fixer, Trimmer, Limiter) are fine until the tools are connected.
 
-## Project folder
+## Project package
 
-A project is a directory ending in `.podlounge`:
+A new project is a package ending in `.podparlor`. Finder shows it as one file. The folder inside is unchanged:
 
 ```
-ShowName.podlounge/
+ShowName.podparlor/
   ShowName.json                 project info, formatVersion 1, written atomically
   theValet/originals/<name>.<ext>  imported copies, readable file name, id stays a UUID
   theValet/results/<name>.<ext>    Limiter results, same naming; " 2", " 3" on collisions
@@ -18,7 +18,9 @@ ShowName.podlounge/
   recovery/                     reserved for future long recordings
 ```
 
-The project info file is named after the folder: `ShowName.podlounge/ShowName.json`. That file is the source of truth. Media references are package-relative paths (`theValet/originals/Morning Show.wav`), never absolute paths and never `..`. New imports and Limiter results are stored under the sanitized display name. A second file with the same name gets " 2", " 3", and so on. Asset ids stay UUIDs. Older projects whose audio files are still named with those UUIDs open unchanged; nothing renames them. A project that already has a `depot/` folder keeps using it. Lounge does not rename or delete that folder. The file you picked is only read.
+An older project ending in `.podlounge` opens the same way. Opening it does not rename, move, or convert the folder. Save keeps the `.podlounge` name. Save Project As writes a new `.podparlor` package and leaves the original where it was.
+
+The project info file is named after the folder: `ShowName.podparlor/ShowName.json` (or `ShowName.podlounge/ShowName.json` for an older project). That file is the source of truth. Media references are package-relative paths (`theValet/originals/Morning Show.wav`), never absolute paths and never `..`. New imports and Limiter results are stored under the sanitized display name. A second file with the same name gets " 2", " 3", and so on. Asset ids stay UUIDs. Older projects whose audio files are still named with those UUIDs open unchanged; nothing renames them. A project that already has a `depot/` folder keeps using it. PodParlor does not rename or delete that folder. The file you picked is only read.
 
 An older project that still has `manifest.json` opens as before. Opening it does not rename or delete anything. The next Save writes `ShowName.json`, reads it back to confirm the same format version, and only then removes `manifest.json`. If that Save fails, `manifest.json` stays and the project still opens. A folder renamed in Finder still opens from the old info file; Save writes the new name and then removes the old one. Save never deletes any other JSON file, and it never changes files inside `theValet`, `depot`, `recovery`, or `workspaces`.
 
@@ -44,7 +46,7 @@ swift test
 SKIP_REVEAL=1 ./scripts/build_app.sh
 ```
 
-The app bundle is `PodLounge/dist/PodLounge.app` (not committed). Launch it from Finder when you want the window. Bundle id: `com.cougarcalc.podlounge`.
+The app bundle is `PodLounge/dist/PodParlor.app` (not committed). Launch it from Finder when you want the window. The name in the menu bar is PodParlor. Bundle id stays `com.cougarcalc.podlounge`.
 
 ## What is not in this build
 

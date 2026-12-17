@@ -1,6 +1,6 @@
 import Foundation
 
-/// A `.podlounge` folder. The project info file is `<folder name>.json`,
+/// A `.podparlor` package, or an older `.podlounge` folder. The project info file is `<folder name>.json`,
 /// written atomically. Older packages that still have `manifest.json` open
 /// unchanged; Save writes the new name, checks it, then removes the old file.
 /// Depot audio is copied on import and is not rewritten by Save Project.
@@ -60,14 +60,14 @@ public final class ProjectPackage {
 
     public static let nestedProjectMessage = "You can't save a project inside another project. Pick a different folder."
 
-    /// True when a parent of `url` is a folder whose name ends in `.podlounge`.
+    /// True when a parent of `url` is a `.podparlor` or `.podlounge` package.
     /// The URL itself is the project being saved or created, so that folder does not count.
     public static func isInsideAnotherProject(_ url: URL) -> Bool {
         let parts = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
         guard parts.count >= 2 else { return false }
         for part in parts.dropLast() {
             let ext = URL(fileURLWithPath: part).pathExtension
-            if ext.lowercased() == PackageLayout.pathExtension {
+            if PackageLayout.isProjectExtension(ext) {
                 return true
             }
         }
@@ -151,8 +151,20 @@ public final class ProjectPackage {
         return nil
     }
 
+    /// New projects and Save Project As use `.podparlor`.
+    /// A name that already ends in `.podparlor` or `.podlounge` is left as written.
+    /// A doubled `.podparlor.podparlor` (the save panel appending twice) collapses to one.
+    /// Save of an open project does not call this, so an open `.podlounge` project stays `.podlounge`.
     public static func directoryURL(forPickedURL url: URL) -> URL {
-        if url.pathExtension.lowercased() == PackageLayout.pathExtension {
+        let ext = url.pathExtension.lowercased()
+        if ext == PackageLayout.pathExtension {
+            let stem = url.deletingPathExtension()
+            if stem.pathExtension.lowercased() == PackageLayout.pathExtension {
+                return stem
+            }
+            return url
+        }
+        if ext == PackageLayout.legacyPathExtension {
             return url
         }
         return url.appendingPathExtension(PackageLayout.pathExtension)
