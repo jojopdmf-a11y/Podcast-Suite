@@ -12,6 +12,52 @@ enum DepotChrome {
     static let hiddenKey = "podlounge.depotHidden"
 }
 
+/// Bundled app-icon tile used in the window header. `make_icons.py` writes it
+/// from the same art as the `.icns`, cropped to the tile so the margin is gone.
+enum PodParlorBadge {
+    static let resourceName = "PodParlorBadge"
+    /// Point size of the previous cyan square.
+    static let side: CGFloat = 32
+
+    static var image: NSImage? {
+        CardArt.image(named: resourceName)
+    }
+}
+
+/// The masked P tile, filling the old 32×32 badge. The crop is a hair taller
+/// than it is wide; scale-to-fill keeps the tile flush with the frame.
+struct PodParlorHeaderBadge: View {
+    var body: some View {
+        ZStack {
+            if let image = PodParlorBadge.image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFill()
+            }
+        }
+        .frame(width: PodParlorBadge.side, height: PodParlorBadge.side)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+struct PodParlorHeaderBrand: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            PodParlorHeaderBadge()
+            VStack(alignment: .leading, spacing: 1) {
+                Text(ClubPodNaming.product)
+                    .font(.system(size: 18, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(ClubPodNaming.hubScreenTitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(LoungeTheme.textDim)
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var session: ProjectSession
     @AppStorage(DepotChrome.widthKey) private var depotWidthStorage = DepotChrome.defaultWidth
@@ -179,22 +225,7 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 16) {
-            HStack(spacing: 10) {
-                Text("P")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Color(red: 0.03, green: 0.08, blue: 0.10))
-                    .frame(width: 32, height: 32)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LoungeTheme.cyan))
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(ClubPodNaming.product)
-                        .font(.system(size: 18, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(ClubPodNaming.hubScreenTitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                }
-            }
+            PodParlorHeaderBrand()
             TextField(
                 "Project name",
                 text: projectNameBinding,

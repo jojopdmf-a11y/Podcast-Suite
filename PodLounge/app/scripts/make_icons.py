@@ -4,7 +4,8 @@
 The source JPEG is not in git. It lives at `.ppjob/podparlor-icon-source.jpg`
 (1024×1024). This script masks away the light grey background and the drop
 shadow, scales the tile onto the macOS icon grid, draws a document icon, and
-writes an `.iconset` plus an `.icns` for the app and the document.
+writes an `.iconset` plus an `.icns` for the app and the document, and a
+cropped tile PNG for the in-app header badge.
 
 Requires Pillow (already installed) and `iconutil` (macOS).
 """
@@ -160,6 +161,27 @@ def write_icns(iconset: Path, icns: Path) -> None:
     subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(icns)], check=True)
 
 
+def tile_on_grid_box() -> tuple[int, int, int, int]:
+    """Pixel box of the tile after place_on_grid. Right and bottom are exclusive."""
+    scale = GRID / TILE_H
+    width = round(TILE_W * scale)
+    height = GRID
+    x = (CANVAS - width) // 2
+    y = (CANVAS - height) // 2
+    return (x, y, x + width, y + height)
+
+
+def write_header_badge(app_icon: Image.Image, destination: Path) -> None:
+    """The tile only, without the icon-grid margin.
+
+    The window badge is 32 points square. Leaving the margin on would shrink
+    the tile inside that square. The crop is slightly taller than it is wide;
+    the badge scales it to fill and clips the extra.
+    """
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    app_icon.crop(tile_on_grid_box()).save(destination)
+
+
 def zoom(image: Image.Image, factor: int) -> Image.Image:
     return image.resize((image.width * factor, image.height * factor), Image.Resampling.NEAREST)
 
@@ -201,12 +223,17 @@ def main() -> int:
     write_iconset(doc_icon, doc_set)
     write_icns(app_set, out_dir / "PodParlor.icns")
     write_icns(doc_set, out_dir / "PodParlorDocument.icns")
+    badge_path = (
+        root / "PodLounge" / "app" / "Sources" / "PodLounge" / "Resources" / "PodParlorBadge.png"
+    )
+    write_header_badge(app_icon, badge_path)
 
     corners = [app_icon.getpixel(p) for p in ((0, 0), (1023, 0), (0, 1023), (1023, 1023))]
     center = app_icon.getpixel((512, 512))
     print(f"app corners RGBA {corners}")
     print(f"app center RGBA {center}")
     print(f"wrote {out_dir}")
+    print(f"wrote {badge_path}")
     return 0
 
 
