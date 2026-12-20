@@ -40,6 +40,27 @@ import Testing
     #expect(MeterDbScaleMarks.label(0) == "0")
     #expect(MeterDbScaleMarks.label(-12) == "-12")
     #expect(MeterDbScaleMarks.label(-60) == "-60")
+    // 0 dBFS is the top of the meter. The fader’s 0 is lower, because +12 is the top of the cap.
+    #expect(abs(MeterDbScaleMarks.faderFractionFromTop(0) - (12.0 / 72.0)) < 0.0001)
+    #expect(MeterDbScaleMarks.fractionFromTop(0) != MeterDbScaleMarks.faderFractionFromTop(0))
+}
+
+@Test @MainActor func meterNumbersSitBetweenEachMeterAndTheFader() {
+    let slots = MeterDbScaleMarks.slots
+    #expect(slots.leftNumbers.lowerBound - slots.inMeter.upperBound == MeterDbScaleMarks.columnGap)
+    #expect(slots.fader.lowerBound - slots.leftNumbers.upperBound == MeterDbScaleMarks.columnGap)
+    #expect(slots.rightNumbers.lowerBound - slots.fader.upperBound == MeterDbScaleMarks.columnGap)
+    #expect(slots.outMeter.lowerBound - slots.rightNumbers.upperBound == MeterDbScaleMarks.columnGap)
+    #expect(slots.leftNumbers.upperBound - slots.leftNumbers.lowerBound == MeterDbScaleMarks.labelWidth)
+    #expect(slots.rightNumbers.upperBound - slots.rightNumbers.lowerBound == MeterDbScaleMarks.labelWidth)
+    #expect(slots.fader.upperBound - slots.fader.lowerBound == MeterDbScaleMarks.faderSlotWidth)
+    #expect(VerticalFader.trackWidth == MeterDbScaleMarks.faderSlotWidth)
+    #expect(slots.inMeter.lowerBound == 0)
+    #expect(slots.outMeter.upperBound == MeterDbScaleMarks.reservedRowWidth)
+    // 8pt padding on each side of the 133pt strip.
+    #expect(MeterDbScaleMarks.reservedRowWidth <= ChannelStripView.stripWidth - 16)
+    #expect(slots.leftNumbers.upperBound <= slots.fader.lowerBound)
+    #expect(slots.fader.upperBound <= slots.rightNumbers.lowerBound)
 }
 
 @Test @MainActor func hidingDSPIsOffUntilTheLoungeTurnsItOn() {

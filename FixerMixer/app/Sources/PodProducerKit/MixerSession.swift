@@ -308,8 +308,11 @@ struct ChannelStripState: Identifiable, Equatable {
     var levelerBoostDb: Float = 0
     /// Live De-ess gain reduction (dB ≥ 0).
     var deessGRDb: Float = 0
-    /// Hardware input channel (0-based) this strip records. Nil = not armed.
+    /// Hardware input channel (0-based). Nil means no input, so this strip does not record.
     var inputChannel: Int? = nil
+    /// R on the strip. Off skips the next take and does not clear `inputChannel`.
+    /// Older mixes omit it, so they load as on.
+    var recordEnabled: Bool = true
     /// Painted silence ranges. The show does not get shorter.
     var muteSpans: [MuteSpan] = []
     /// Other mono strip id when DSP + fader + mute are linked. Stereo beds never use this.
@@ -346,6 +349,7 @@ struct ChannelStripState: Identifiable, Equatable {
             && lhs.voice == rhs.voice
             && lhs.dspOrder == rhs.dspOrder
             && lhs.inputChannel == rhs.inputChannel
+            && lhs.recordEnabled == rhs.recordEnabled
             && lhs.muteSpans == rhs.muteSpans
             && lhs.linkedPeerID == rhs.linkedPeerID
             && lhs.noiseReductionEnabled == rhs.noiseReductionEnabled
@@ -411,6 +415,18 @@ struct ChannelStripState: Identifiable, Equatable {
             name = cleaned
         }
     }
+
+    /// Records on the next take only when R is on and an input is assigned.
+    var recordsNextTake: Bool {
+        isStereo == false && recordEnabled && inputChannel != nil
+    }
+
+    /// Recording locks R. Off leaves the assigned input where it is.
+    static func recordEnabledAfterClick(current: Bool, isRecording: Bool) -> Bool {
+        isRecording ? current : !current
+    }
+
+    static let recordEnableOffStatus = "Turn R on for a channel with an input, then Record."
 
     static func sanitizeFilenameComponent(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1045,6 +1061,10 @@ final class MixerSession: ObservableObject {
                 : "Pick IN 1 / IN 2 on a speaker strip, then Record. Monitor through your interface."
             return
         }
+        guard voices.contains(where: \.recordsNextTake) else {
+            status = ChannelStripState.recordEnableOffStatus
+            return
+        }
         if protectTakeUntilStop && recordDirectoryOverride == nil {
             status = "Open a PodParlor project before recording."
             return
@@ -1613,6 +1633,7 @@ final class MixerSession: ObservableObject {
             ch.voice = kept.voice
             ch.dspOrder = kept.dspOrder
             ch.inputChannel = kept.inputChannel
+            ch.recordEnabled = kept.recordEnabled
             ch.muteSpans = kept.muteSpans
             if let peer = kept.linkedPeerID {
                 ch.linkedPeerID = oldVoiceIDToSlot[peer]

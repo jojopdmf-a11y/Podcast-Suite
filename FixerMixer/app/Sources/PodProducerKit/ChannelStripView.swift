@@ -39,8 +39,11 @@ struct LevelMeter: View {
                 Color.clear.frame(height: VerticalFader.readoutHeight)
                 meterBar(height: barHeight)
                 meterLabel
-                    .frame(height: VerticalFader.captionHeight)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: MeterDbScaleMarks.meterColumnBudget, height: VerticalFader.captionHeight)
             }
+            .frame(width: MeterDbScaleMarks.meterColumnBudget)
         } else {
             VStack(spacing: 2) {
                 GeometryReader { geo in
@@ -98,12 +101,48 @@ enum MeterDbScaleMarks {
     static let faderMarks: [Float] = [12, 0, -12, -24, -36, -48, -60]
     static let marks: [Float] = [0, -12, -24, -36, -48, -60]
     static let spanDb: Float = 60
-    static let labelWidth: CGFloat = 20
-    static let meterGap: CGFloat = 2
+    /// One column of numbers. Narrow enough that two of them fit in the strip.
+    static let labelWidth: CGFloat = 16
+    /// Space between a meter, its numbers, and the fader slot.
+    static let columnGap: CGFloat = 2
+    /// Room for the IN/OUT caption beside the 8pt LED. The LED itself stays 8pt.
+    static let meterColumnBudget: CGFloat = 20
+    /// Same width as `VerticalFader.trackWidth`. Kept here so the layout math is not main-actor isolated.
+    static let faderSlotWidth: CGFloat = 36
+
+    struct Slots: Equatable {
+        var inMeter: ClosedRange<CGFloat>
+        var leftNumbers: ClosedRange<CGFloat>
+        var fader: ClosedRange<CGFloat>
+        var rightNumbers: ClosedRange<CGFloat>
+        var outMeter: ClosedRange<CGFloat>
+    }
+
+    /// IN LED, numbers, fader slot, numbers, OUT LED. Each range is the column’s x span.
+    static var slots: Slots {
+        let gap = columnGap
+        let inMeter = CGFloat(0)...meterColumnBudget
+        let left = (inMeter.upperBound + gap)...(inMeter.upperBound + gap + labelWidth)
+        let fader = (left.upperBound + gap)...(left.upperBound + gap + faderSlotWidth)
+        let right = (fader.upperBound + gap)...(fader.upperBound + gap + labelWidth)
+        let out = (right.upperBound + gap)...(right.upperBound + gap + meterColumnBudget)
+        return Slots(inMeter: inMeter, leftNumbers: left, fader: fader, rightNumbers: right, outMeter: out)
+    }
+
+    static var reservedRowWidth: CGFloat { slots.outMeter.upperBound }
 
     static func fractionFromTop(_ db: Float) -> CGFloat {
         let clamped = min(0, max(-spanDb, db))
         return CGFloat(-clamped / spanDb)
+    }
+
+    /// Cap travel is +12 at the top and −60 at the bottom. Meter numbers do not use this.
+    static func faderFractionFromTop(_ db: Float) -> CGFloat {
+        let lower: Float = -60
+        let upper: Float = 12
+        let span = upper - lower
+        let fromBottom = (db - lower) / span
+        return CGFloat(1 - fromBottom)
     }
 
     static func label(_ db: Float) -> String {
@@ -112,7 +151,7 @@ enum MeterDbScaleMarks {
     }
 }
 
-/// Shared scale for the strip IN and OUT meters. Drawn in the margin beside IN so the meters stay put.
+/// One meter scale. The strip places a copy in each gap: IN meter, numbers, fader, numbers, OUT meter.
 private struct MeterDbScale: View {
     var barHeight: CGFloat
 
@@ -125,8 +164,8 @@ private struct MeterDbScale: View {
                         .font(.system(size: 8, weight: db == 0 ? .bold : .medium, design: .monospaced))
                         .foregroundStyle(db == 0 ? Color.white.opacity(0.92) : MixerTheme.textSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(width: MeterDbScaleMarks.labelWidth, height: 10, alignment: .trailing)
+                        .minimumScaleFactor(0.65)
+                        .frame(width: MeterDbScaleMarks.labelWidth, height: 10, alignment: .center)
                         .position(
                             x: MeterDbScaleMarks.labelWidth / 2,
                             y: MeterDbScaleMarks.fractionFromTop(db) * barHeight
@@ -136,6 +175,7 @@ private struct MeterDbScale: View {
             .frame(width: MeterDbScaleMarks.labelWidth, height: barHeight)
             Color.clear.frame(height: VerticalFader.captionHeight)
         }
+        .frame(width: MeterDbScaleMarks.labelWidth)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -323,6 +363,8 @@ struct VerticalFader: View {
     /// This gesture restores `defaultValue` and must not follow the pointer.
     @State private var resetToDefault = false
 
+    /// Slot, cap, and tick column. The dB numbers sit outside this width.
+    static let trackWidth: CGFloat = MeterDbScaleMarks.faderSlotWidth
     /// Cap-center travel never goes below this. Slot height is travel plus the cap.
     static let minTravel: CGFloat = 90
     static let capHeight: CGFloat = 22
@@ -361,18 +403,23 @@ struct VerticalFader: View {
                     }
                     captionReadout
                 }
-                .frame(width: 36, height: geo.size.height, alignment: .top)
+                .frame(width: Self.trackWidth, height: geo.size.height, alignment: .top)
             }
-            .frame(width: 36)
+            .frame(width: Self.trackWidth)
             .frame(maxHeight: .infinity)
         } else if let trackHeight {
             VStack(spacing: Self.stackSpacing) {
                 valueReadout
-                    .frame(height: Self.readoutHeight)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: Self.trackWidth, height: Self.readoutHeight)
                 track(height: trackHeight)
                 captionReadout
-                    .frame(height: Self.captionHeight)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: Self.trackWidth, height: Self.captionHeight)
             }
+            .frame(width: Self.trackWidth)
         } else {
             VStack(spacing: 4) {
                 valueReadout
@@ -425,7 +472,7 @@ struct VerticalFader: View {
                 classicTrack(height: trackHeight)
             }
         }
-        .frame(width: 36, height: trackHeight)
+        .frame(width: Self.trackWidth, height: trackHeight)
         .contentShape(Rectangle())
         .onAppear { DeckClickSample.arm() }
         .gesture(
@@ -482,7 +529,7 @@ struct VerticalFader: View {
                         endPoint: .trailing
                     )
                 )
-                .frame(width: 36, height: trackHeight)
+                .frame(width: Self.trackWidth, height: trackHeight)
                 .overlay(
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .stroke(Color.white.opacity(0.08), lineWidth: 1)
@@ -512,7 +559,7 @@ struct VerticalFader: View {
 
             FaderCap(accent: accent, autoDriven: autoDriven)
                 .frame(width: capWidth, height: Self.capHeight)
-                .position(x: 18, y: capCenterY(trackHeight: trackHeight))
+                .position(x: Self.trackWidth / 2, y: capCenterY(trackHeight: trackHeight))
                 .shadow(color: .black.opacity(0.55), radius: 2, y: 1.5)
         }
     }
@@ -528,7 +575,7 @@ struct VerticalFader: View {
                         endPoint: .trailing
                     )
                 )
-                .frame(width: 36, height: trackHeight)
+                .frame(width: Self.trackWidth, height: trackHeight)
                 .overlay(
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .stroke(Color.white.opacity(0.10), lineWidth: 0.8)
@@ -565,7 +612,7 @@ struct VerticalFader: View {
 
             FaderCap(accent: accent, autoDriven: autoDriven, machined: true)
                 .frame(width: capWidth, height: Self.capHeight)
-                .position(x: 18, y: capCenterY(trackHeight: trackHeight))
+                .position(x: Self.trackWidth / 2, y: capCenterY(trackHeight: trackHeight))
                 .shadow(color: .black.opacity(0.55), radius: 2, y: 1.5)
         }
     }
@@ -580,7 +627,7 @@ struct VerticalFader: View {
                 }
             }
         }
-        .frame(width: 36, height: trackHeight)
+        .frame(width: Self.trackWidth, height: trackHeight)
     }
 
     private func tickPair(db: Float, trackHeight: CGFloat) -> some View {
@@ -594,9 +641,9 @@ struct VerticalFader: View {
             Capsule()
                 .fill(ink)
                 .frame(width: 4, height: 1)
-                .position(x: 33, y: y)
+                .position(x: Self.trackWidth - 3, y: y)
         }
-        .frame(width: 36, height: trackHeight)
+        .frame(width: Self.trackWidth, height: trackHeight)
     }
 
     private func tickCenterY(db: Float, trackHeight: CGFloat) -> CGFloat {
@@ -1578,9 +1625,10 @@ struct ChannelStripView: View {
             sectionHeight - VerticalFader.columnChrome - autoExtra
         )
         return VStack(spacing: 2) {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: MeterDbScaleMarks.columnGap) {
                 LevelMeter(level: channel.prePeak, label: "IN", barHeight: track, stripChrome: true)
                     .onTapGesture { selectFromPointer(.background) }
+                MeterDbScale(barHeight: track)
                 VerticalFader(
                     valueDb: faderDb,
                     autoDriven: false,
@@ -1588,12 +1636,9 @@ struct ChannelStripView: View {
                     stripChrome: true,
                     onEdit: { selectFromPointer(.faderDrag) }
                 )
+                MeterDbScale(barHeight: track)
                 LevelMeter(level: channel.postPeak, label: "OUT", barHeight: track, stripChrome: true)
                     .onTapGesture { selectFromPointer(.background) }
-            }
-            .overlay(alignment: .topLeading) {
-                MeterDbScale(barHeight: track)
-                    .offset(x: -(MeterDbScaleMarks.labelWidth + MeterDbScaleMarks.meterGap))
             }
             if autoDriven, let g = autoGainDb {
                 Text(String(format: "%+.1f", g))
@@ -1610,6 +1655,7 @@ struct ChannelStripView: View {
 
     private var inputRow: some View {
         HStack(spacing: 4) {
+            recordEnableButton
             Text("IN")
                 .font(.system(size: 8, weight: .bold, design: .rounded))
                 .tracking(0.7)
@@ -1619,8 +1665,8 @@ struct ChannelStripView: View {
             inputPicker
                 .frame(maxWidth: .infinity)
                 .disabled(isRecording || hardwareInputChannels <= 0)
-                .help("Which input on the interface this strip records. — means do not record this strip. Monitor on the interface, not through TheDecks.")
-            if isRecording, channel.inputChannel != nil {
+                .help("Which input on the interface this strip records. — means do not record this strip. R turns recording off without clearing this input. Monitor on the interface, not through TheDecks.")
+            if isRecording, channel.recordsNextTake {
                 Text("REC")
                     .font(.system(size: 8, weight: .bold, design: .rounded))
                     .foregroundStyle(MixerTheme.bgBottom)
@@ -1629,6 +1675,48 @@ struct ChannelStripView: View {
                     .background(Capsule().fill(MixerTheme.danger))
             }
         }
+    }
+
+    /// R beside IN. Red records the next take. Dim leaves the input assigned and skips the take.
+    private var recordEnableButton: some View {
+        let on = channel.recordEnabled
+        return Button {
+            let next = ChannelStripState.recordEnabledAfterClick(
+                current: channel.recordEnabled,
+                isRecording: isRecording
+            )
+            guard next != channel.recordEnabled else { return }
+            selectFromPointer(.control)
+            channel.recordEnabled = next
+        } label: {
+            Text("R")
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+                .foregroundStyle(on ? MixerTheme.bgBottom : MixerTheme.cyanDim)
+                .frame(width: 15, height: 14)
+                .background {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(on ? MixerTheme.danger : Color.white.opacity(0.07))
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .stroke(on ? Color.white.opacity(0.28) : Color.white.opacity(0.14), lineWidth: 0.7)
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(isRecording)
+        .help(recordEnableHelp(on: on))
+        .accessibilityLabel("Record")
+        .accessibilityValue(on ? "On" : "Off")
+    }
+
+    private func recordEnableHelp(on: Bool) -> String {
+        if isRecording {
+            return "Recording. Stop the take before changing which channels record."
+        }
+        if on {
+            return "Records this channel on the next take. Click to turn it off. The input stays assigned."
+        }
+        return "This channel will not record. The input stays assigned. Click to record it again."
     }
 
     /// Same choices as the old menu picker. The closed control is a recessed field.

@@ -166,3 +166,82 @@ import Testing
     #expect(engine.voiceSamplesForTest(0) == terry)
     #expect(engine.voiceSamplesForTest(1) == host)
 }
+
+@Test func aLaterTakeWritesOnlyTheChannelsThatWereRecordEnabled() throws {
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("record-arm-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    let earlierTerry = Array(repeating: Float(0.2), count: 40)
+    let earlierRick = Array(repeating: Float(0.15), count: 40)
+    let terryTake = Array(repeating: Float(0.55), count: 12)
+    let rickTake = Array(repeating: Float(0.8), count: 12)
+    let terryTrack = WorkingTakeSave.splice(old: earlierTerry, punch: 40, take: terryTake)
+
+    let terryRecording = scratch.appendingPathComponent("Speaker_1.recording.wav")
+    let rickRecording = scratch.appendingPathComponent("Speaker_2.recording.wav")
+    try WAVIO.write(url: terryRecording, buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: terryTake))
+    try WAVIO.write(url: rickRecording, buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: rickTake))
+
+    let terryFile = scratch.appendingPathComponent("Terry.wav")
+    let rickFile = scratch.appendingPathComponent("Rick.wav")
+    try Data("terry-earlier".utf8).write(to: terryFile)
+    try Data("rick-earlier".utf8).write(to: rickFile)
+    let terryBytes = try Data(contentsOf: terryFile)
+    let rickBytes = try Data(contentsOf: rickFile)
+
+    let engine = MixerEngine()
+    engine.stageWorkingTakesForTest(
+        buffers: [terryTrack, earlierRick],
+        speakerNumbers: [1, 2],
+        sampleRate: 48_000,
+        recordedFiles: [0: terryRecording, 1: rickRecording],
+        priorSaves: 1,
+        recordDisabled: [1]
+    )
+    let written = try engine.writeWorkingTakes(to: scratch, channelNames: ["Terry", "Rick"])
+    #expect(written.count == 1)
+    let saved = try #require(written[0])
+    #expect(saved.lastPathComponent == "Terry 2.wav")
+    #expect(try Data(contentsOf: saved) == Data(contentsOf: terryRecording))
+    #expect(try WAVIO.load(url: saved).frameCount == terryTake.count)
+    #expect(written[1] == nil)
+    #expect(FileManager.default.fileExists(atPath: scratch.appendingPathComponent("Rick 2.wav").path) == false)
+    #expect(try Data(contentsOf: terryFile) == terryBytes)
+    #expect(try Data(contentsOf: rickFile) == rickBytes)
+    #expect(engine.voiceSamplesForTest(0) == terryTrack)
+    #expect(Array(engine.voiceSamplesForTest(0).prefix(40)) == earlierTerry)
+    #expect(engine.voiceSamplesForTest(1) == earlierRick)
+}
+
+@Test func theFirstSaveSkipsAChannelWhoseRecordButtonIsOff() throws {
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("record-arm-first-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    let terry = Array(repeating: Float(0.3), count: 16)
+    let rick = Array(repeating: Float(0.1), count: 16)
+    let rickFile = scratch.appendingPathComponent("Rick.wav")
+    try Data("rick-stays".utf8).write(to: rickFile)
+    let rickBytes = try Data(contentsOf: rickFile)
+
+    let engine = MixerEngine()
+    engine.stageWorkingTakesForTest(
+        buffers: [terry, rick],
+        speakerNumbers: [1, 2],
+        sampleRate: 48_000,
+        recordedFiles: [:],
+        priorSaves: 0,
+        recordDisabled: [1]
+    )
+    let written = try engine.writeWorkingTakes(to: scratch, channelNames: ["Terry", "Rick"])
+    #expect(written.count == 1)
+    #expect(written[0]?.lastPathComponent == "Terry.wav")
+    #expect(written[1] == nil)
+    #expect(try WAVIO.load(url: try #require(written[0])).frameCount == terry.count)
+    #expect(try Data(contentsOf: rickFile) == rickBytes)
+    #expect(FileManager.default.fileExists(atPath: scratch.appendingPathComponent("Rick 2.wav").path) == false)
+    #expect(engine.voiceSamplesForTest(1) == rick)
+}

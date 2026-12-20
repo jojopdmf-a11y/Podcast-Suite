@@ -74,8 +74,13 @@ final class MixerEngine: @unchecked Sendable {
     private var recording = false
     /// Live input tap for strip meters without writing takes (Record Standby).
     private var inputMetering = false
-    /// Voice index → hardware input channel (0-based). Empty = not recording that strip.
+    /// Voice index → hardware input channel (0-based). An assigned input still meters in Standby.
+    /// Recording uses this only where `recordEnabledFlags` is on.
     private var recordMap: [Int: Int] = [:]
+    /// Parallel to the voice strips. Missing entries stay on, matching older mixes.
+    private var recordEnabledFlags: [Bool] = []
+    /// Strips whose R was off when this take started. They keep their audio and get no new file.
+    private var takeRecordDisabled: Set<Int> = []
     private var inputDeviceUID: String?
     /// Private aggregate used when the chosen input has no outputs (built-in mic).
     /// Destroyed after the engine stops. 0 means none.
@@ -460,6 +465,8 @@ final class MixerEngine: @unchecked Sendable {
         stagedTakeFiles = []
         workingTakesSaved = 0
         renameRecording = [:]
+        recordEnabledFlags = []
+        takeRecordDisabled = []
         lock.unlock()
         rebuildWaveformCache()
     }
@@ -639,6 +646,9 @@ final class MixerEngine: @unchecked Sendable {
             nextMap[voiceIndex > index ? voiceIndex - 1 : voiceIndex] = hwCh
         }
         recordMap = nextMap
+        if recordEnabledFlags.indices.contains(index) {
+            recordEnabledFlags.remove(at: index)
+        }
         autoBalancer.resize(to: voiceCount)
         autoBalancer.reset()
         meterPre = Array(repeating: 0, count: meterSlotCount)
@@ -824,6 +834,7 @@ final class MixerEngine: @unchecked Sendable {
         }
         stemNames = voices.map(\.bounceStemBaseName)
         voiceMuteSpans = voices.map(\.muteSpans)
+        recordEnabledFlags = voices.map(\.recordEnabled)
         recordMap = [:]
         for (index, voice) in voices.enumerated() {
             if let ch = voice.inputChannel {
@@ -858,6 +869,14 @@ final class MixerEngine: @unchecked Sendable {
         if wantsInput, recordMap.isEmpty {
             lock.unlock()
             throw MixerError.engine("Pick an input on a speaker strip (IN 1, IN 2…) before Record.")
+        }
+        if recording {
+            let armed = recordMap.keys.contains { isRecordEnabled($0) }
+            if armed == false {
+                lock.unlock()
+                throw MixerError.engine(ChannelStripState.recordEnableOffStatus)
+            }
+            takeRecordDisabled = Set(recordMap.keys.filter { isRecordEnabled($0) == false })
         }
         self.recording = recording
         self.inputMetering = inputMetering || recording
@@ -1575,9 +1594,10 @@ final class MixerEngine: @unchecked Sendable {
     }
 
     /// Writes the take that just stopped.
-    /// The first save still writes each non-empty strip (a punch at frame 0 on an empty strip is renamed
-    /// from `Speaker_N.recording.wav`). A later save writes a new file for each channel that recorded,
-    /// containing only that take, and does not replace files already in the folder.
+    /// The first save still writes each non-empty strip that was not record-disabled (a punch at frame 0
+    /// on an empty strip is renamed from `Speaker_N.recording.wav`). A later save writes a new file for
+    /// each channel that recorded, containing only that take, and does not replace files already in the folder.
+    /// A strip with R off keeps the audio already on its track and gets no new file.
     /// `channelNames` are the strip labels at Stop. Blank and default speaker labels stay `Speaker_N`.
     func writeWorkingTakes(to folder: URL, channelNames: [String] = []) throws -> [Int: URL] {
         lock.lock()
@@ -1587,12 +1607,13 @@ final class MixerEngine: @unchecked Sendable {
         let renames = renameRecording
         let staged = stagedTakeFiles
         let later = workingTakesSaved > 0
+        let disabled = takeRecordDisabled
         lock.unlock()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var used = WorkingTakeSave.occupiedBases(in: folder)
         var written: [Int: URL] = [:]
         if later {
-            for item in staged where item.merged {
+            for item in staged where item.merged && disabled.contains(item.voiceIndex) == false {
                 guard FileManager.default.fileExists(atPath: item.file.path) else { continue }
                 let num = nums.indices.contains(item.voiceIndex) ? nums[item.voiceIndex] : (item.voiceIndex + 1)
                 let raw = channelNames.indices.contains(item.voiceIndex) ? channelNames[item.voiceIndex] : ""
@@ -1604,6 +1625,7 @@ final class MixerEngine: @unchecked Sendable {
             }
         } else {
             for (i, buf) in voices.enumerated() {
+                if disabled.contains(i) { continue }
                 let num = nums.indices.contains(i) ? nums[i] : (i + 1)
                 let raw = channelNames.indices.contains(i) ? channelNames[i] : ""
                 let base = WorkingTakeSave.baseName(channelName: raw, speakerNumber: num)
@@ -1716,10 +1738,15 @@ final class MixerEngine: @unchecked Sendable {
         return session
     }
 
+    private func isRecordEnabled(_ index: Int) -> Bool {
+        guard recordEnabledFlags.indices.contains(index) else { return true }
+        return recordEnabledFlags[index]
+    }
+
     private func armedList(punch: Int) -> [RecordArmedChannel] {
         var list: [RecordArmedChannel] = []
         for index in recordMap.keys.sorted() {
-            guard let hw = recordMap[index] else { continue }
+            guard let hw = recordMap[index], isRecordEnabled(index) else { continue }
             let num = speakerNumbers.indices.contains(index) ? speakerNumbers[index] : (index + 1)
             let empty = !voiceBuffers.indices.contains(index) || voiceBuffers[index].isEmpty
             list.append(RecordArmedChannel(
@@ -1879,8 +1906,13 @@ final class MixerEngine: @unchecked Sendable {
         }
         tapArmed.removeAll(keepingCapacity: true)
         for (index, hw) in recordMap where index >= 0 && index < armedFlags.count {
-            armedFlags[index] = true
-            tapArmed.append((voice: index, hw: hw))
+            let enabled = isRecordEnabled(index)
+            // Standby meters every assigned input. A take arms only the strips with R on,
+            // so a strip that is off keeps playing the audio already on its track.
+            if recording == false || enabled {
+                armedFlags[index] = true
+                tapArmed.append((voice: index, hw: hw))
+            }
         }
         tapArmed.sort { $0.voice < $1.voice }
     }
@@ -2181,7 +2213,8 @@ final class MixerEngine: @unchecked Sendable {
         speakerNumbers: [Int],
         sampleRate: Double,
         recordedFiles: [Int: URL],
-        priorSaves: Int
+        priorSaves: Int,
+        recordDisabled: [Int] = []
     ) {
         lock.lock()
         voiceBuffers = buffers
@@ -2194,7 +2227,15 @@ final class MixerEngine: @unchecked Sendable {
             StagedTakeFile(voiceIndex: index, file: url, merged: true)
         }.sorted { $0.voiceIndex < $1.voiceIndex }
         renameRecording = [:]
+        takeRecordDisabled = Set(recordDisabled)
         lock.unlock()
+    }
+
+    /// Voice indexes that would be written on the next take. Standby still meters the others.
+    func indicesThatWillRecordForTest() -> [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordMap.keys.sorted().filter { recordMap[$0] != nil && isRecordEnabled($0) }
     }
 
     func voiceSamplesForTest(_ index: Int) -> [Float] {
