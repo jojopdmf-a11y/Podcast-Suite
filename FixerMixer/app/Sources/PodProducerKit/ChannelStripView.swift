@@ -92,6 +92,55 @@ struct LevelMeter: View {
     }
 }
 
+/// dB labels for the strip IN/OUT meters. The meter is 0 dBFS at the top and −60 at the bottom.
+/// +12 is a fader tick only: it sits above 0 dBFS, so it is not on this scale.
+enum MeterDbScaleMarks {
+    static let faderMarks: [Float] = [12, 0, -12, -24, -36, -48, -60]
+    static let marks: [Float] = [0, -12, -24, -36, -48, -60]
+    static let spanDb: Float = 60
+    static let labelWidth: CGFloat = 20
+    static let meterGap: CGFloat = 2
+
+    static func fractionFromTop(_ db: Float) -> CGFloat {
+        let clamped = min(0, max(-spanDb, db))
+        return CGFloat(-clamped / spanDb)
+    }
+
+    static func label(_ db: Float) -> String {
+        if db == 0 { return "0" }
+        return String(format: "%.0f", db)
+    }
+}
+
+/// Shared scale for the strip IN and OUT meters. Drawn in the margin beside IN so the meters stay put.
+private struct MeterDbScale: View {
+    var barHeight: CGFloat
+
+    var body: some View {
+        VStack(spacing: VerticalFader.stackSpacing) {
+            Color.clear.frame(height: VerticalFader.readoutHeight)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(MeterDbScaleMarks.marks.enumerated()), id: \.offset) { _, db in
+                    Text(MeterDbScaleMarks.label(db))
+                        .font(.system(size: 8, weight: db == 0 ? .bold : .medium, design: .monospaced))
+                        .foregroundStyle(db == 0 ? Color.white.opacity(0.92) : MixerTheme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: MeterDbScaleMarks.labelWidth, height: 10, alignment: .trailing)
+                        .position(
+                            x: MeterDbScaleMarks.labelWidth / 2,
+                            y: MeterDbScaleMarks.fractionFromTop(db) * barHeight
+                        )
+                }
+            }
+            .frame(width: MeterDbScaleMarks.labelWidth, height: barHeight)
+            Color.clear.frame(height: VerticalFader.captionHeight)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Strip IN/OUT. Segments use the same thresholds as `LevelMeter.meterColor`:
 /// red at 0 dBFS, yellow above −12 dB, green below that.
 private struct StripLEDMeter: View {
@@ -523,7 +572,7 @@ struct VerticalFader: View {
 
     /// Side ticks on the cap’s travel, every 12 dB, plus the ends of the strip range.
     private func stripFaderTicks(trackHeight: CGFloat) -> some View {
-        let marks: [Float] = [12, 0, -12, -24, -36, -48, -60]
+        let marks = MeterDbScaleMarks.faderMarks
         return ZStack {
             ForEach(Array(marks.enumerated()), id: \.offset) { _, db in
                 if range.contains(db) {
@@ -1541,6 +1590,10 @@ struct ChannelStripView: View {
                 )
                 LevelMeter(level: channel.postPeak, label: "OUT", barHeight: track, stripChrome: true)
                     .onTapGesture { selectFromPointer(.background) }
+            }
+            .overlay(alignment: .topLeading) {
+                MeterDbScale(barHeight: track)
+                    .offset(x: -(MeterDbScaleMarks.labelWidth + MeterDbScaleMarks.meterGap))
             }
             if autoDriven, let g = autoGainDb {
                 Text(String(format: "%+.1f", g))

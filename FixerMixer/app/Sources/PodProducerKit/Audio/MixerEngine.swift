@@ -4,6 +4,12 @@ import Foundation
 import os
 import RecordCore
 
+private struct StagedTakeFile {
+    var voiceIndex: Int
+    var file: URL
+    var merged: Bool
+}
+
 final class MixerEngine: @unchecked Sendable {
     private let lock = UnfairLock()
     private var voiceBuffers: [[Float]] = []
@@ -91,6 +97,10 @@ final class MixerEngine: @unchecked Sendable {
     private var livePeaks = RecordLivePeaks(count: 1)
     private var recordingFiles: [URL] = []
     private var renameRecording: [Int: URL] = [:]
+    /// Armed channels from the take that just stopped. A later save copies these files and does not rewrite the strip.
+    private var stagedTakeFiles: [StagedTakeFile] = []
+    /// How many times a take has been saved on this mixer. The first save writes whole strips.
+    private var workingTakesSaved = 0
     private(set) var recordDropoutCount: Int = 0
     /// Disk-write failures during the last take (disk full / I/O error).
     private(set) var recordWriteFailures: Int = 0
@@ -288,6 +298,7 @@ final class MixerEngine: @unchecked Sendable {
         voiceBuffers = []
         self.speakerNumbers = []
         self.stemNames = []
+        stagedTakeFiles = []
         voiceBuffers.reserveCapacity(voiceURLs.count)
 
         let totalSteps = max(1, voiceURLs.count + min(stereoURLs.count, StripperFolderLoader.maxStereo))
@@ -446,6 +457,9 @@ final class MixerEngine: @unchecked Sendable {
         masterComp.reset()
         voiceMuteSpans = Array(repeating: [], count: n)
         resetNoiseReductionLocked(count: n)
+        stagedTakeFiles = []
+        workingTakesSaved = 0
+        renameRecording = [:]
         lock.unlock()
         rebuildWaveformCache()
     }
@@ -1304,6 +1318,17 @@ final class MixerEngine: @unchecked Sendable {
                 for item in failed { renameRecording[item.voiceIndex] = nil }
                 recordKeptFiles = failed.map(\.file)
             }
+            let failedIDs = Set(failed.map(\.voiceIndex))
+            let staged = session.armed.map { item in
+                StagedTakeFile(
+                    voiceIndex: item.voiceIndex,
+                    file: session.folder.appendingPathComponent(item.file),
+                    merged: failedIDs.contains(item.voiceIndex) == false
+                )
+            }
+            lock.lock()
+            stagedTakeFiles = staged
+            lock.unlock()
         }
         recordSession = nil
         waveformLock.lock()
@@ -1549,39 +1574,65 @@ final class MixerEngine: @unchecked Sendable {
         return BounceResult(folder: folder, fileCount: fileCount)
     }
 
-    /// Writes each non-empty speaker buffer as `Speaker_N.wav` so the folder can be dropped later.
-    /// A take that started on an empty strip at frame 0 is renamed from `Speaker_N.recording.wav`.
-    func writeWorkingTakes(to folder: URL) throws -> [Int: URL] {
+    /// Writes the take that just stopped.
+    /// The first save still writes each non-empty strip (a punch at frame 0 on an empty strip is renamed
+    /// from `Speaker_N.recording.wav`). A later save writes a new file for each channel that recorded,
+    /// containing only that take, and does not replace files already in the folder.
+    /// `channelNames` are the strip labels at Stop. Blank and default speaker labels stay `Speaker_N`.
+    func writeWorkingTakes(to folder: URL, channelNames: [String] = []) throws -> [Int: URL] {
         lock.lock()
         let sr = sampleRate
         let voices = voiceBuffers
         let nums = speakerNumbers
         let renames = renameRecording
+        let staged = stagedTakeFiles
+        let later = workingTakesSaved > 0
         lock.unlock()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var used = WorkingTakeSave.occupiedBases(in: folder)
         var written: [Int: URL] = [:]
-        for (i, buf) in voices.enumerated() {
-            let num = nums.indices.contains(i) ? nums[i] : (i + 1)
-            let url = folder.appendingPathComponent("Speaker_\(num).wav")
-            if let src = renames[i], FileManager.default.fileExists(atPath: src.path) {
-                do {
-                    if FileManager.default.fileExists(atPath: url.path) {
-                        try FileManager.default.removeItem(at: url)
-                    }
-                    try FileManager.default.moveItem(at: src, to: url)
-                    written[i] = url
-                    continue
-                } catch {
-                    // Fall through and write the in-memory buffer.
-                }
+        if later {
+            for item in staged where item.merged {
+                guard FileManager.default.fileExists(atPath: item.file.path) else { continue }
+                let num = nums.indices.contains(item.voiceIndex) ? nums[item.voiceIndex] : (item.voiceIndex + 1)
+                let raw = channelNames.indices.contains(item.voiceIndex) ? channelNames[item.voiceIndex] : ""
+                let base = WorkingTakeSave.baseName(channelName: raw, speakerNumber: num)
+                let unique = WorkingTakeSave.allocate(base, used: &used)
+                let url = folder.appendingPathComponent("\(unique).wav")
+                try FileManager.default.copyItem(at: item.file, to: url)
+                written[item.voiceIndex] = url
             }
-            guard !buf.isEmpty else { continue }
-            try WAVIO.write(
-                url: url,
-                buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
-            )
-            written[i] = url
+        } else {
+            for (i, buf) in voices.enumerated() {
+                let num = nums.indices.contains(i) ? nums[i] : (i + 1)
+                let raw = channelNames.indices.contains(i) ? channelNames[i] : ""
+                let base = WorkingTakeSave.baseName(channelName: raw, speakerNumber: num)
+                let src = renames[i]
+                let canRename = src.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                if buf.isEmpty && canRename == false { continue }
+                let unique = WorkingTakeSave.allocate(base, used: &used)
+                let url = folder.appendingPathComponent("\(unique).wav")
+                if canRename, let src {
+                    do {
+                        try FileManager.default.moveItem(at: src, to: url)
+                        written[i] = url
+                        continue
+                    } catch {
+                        // Fall through and write the in-memory buffer.
+                    }
+                }
+                guard !buf.isEmpty else { continue }
+                try WAVIO.write(
+                    url: url,
+                    buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
+                )
+                written[i] = url
+            }
         }
+        lock.lock()
+        workingTakesSaved += 1
+        stagedTakeFiles = []
+        lock.unlock()
         return written
     }
 
@@ -2121,22 +2172,36 @@ final class MixerEngine: @unchecked Sendable {
     }
 
     private static func spliceTake(old: [Float], punch: Int, take: [Float]) -> [Float] {
-        let punch = max(0, punch)
-        var merged: [Float] = []
-        merged.reserveCapacity(max(old.count, punch + take.count))
-        let prefix = min(punch, old.count)
-        if prefix > 0 {
-            merged.append(contentsOf: old[..<prefix])
-        }
-        if punch > prefix {
-            merged.append(contentsOf: repeatElement(Float(0), count: punch - prefix))
-        }
-        merged.append(contentsOf: take)
-        let resume = punch + take.count
-        if old.count > resume {
-            merged.append(contentsOf: old[resume...])
-        }
-        return merged
+        WorkingTakeSave.splice(old: old, punch: punch, take: take)
+    }
+
+    /// Test seam. Plants strip audio and the raw take files a stop would have staged.
+    func stageWorkingTakesForTest(
+        buffers: [[Float]],
+        speakerNumbers: [Int],
+        sampleRate: Double,
+        recordedFiles: [Int: URL],
+        priorSaves: Int
+    ) {
+        lock.lock()
+        voiceBuffers = buffers
+        self.speakerNumbers = speakerNumbers
+        self.sampleRate = sampleRate
+        voiceCount = buffers.count
+        frameCount = buffers.map(\.count).max() ?? 0
+        workingTakesSaved = priorSaves
+        stagedTakeFiles = recordedFiles.map { index, url in
+            StagedTakeFile(voiceIndex: index, file: url, merged: true)
+        }.sorted { $0.voiceIndex < $1.voiceIndex }
+        renameRecording = [:]
+        lock.unlock()
+    }
+
+    func voiceSamplesForTest(_ index: Int) -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard voiceBuffers.indices.contains(index) else { return [] }
+        return voiceBuffers[index]
     }
 
     @discardableResult

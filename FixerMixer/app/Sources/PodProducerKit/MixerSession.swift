@@ -1096,7 +1096,7 @@ final class MixerSession: ObservableObject {
         refreshWaveform()
         if let folder = sourceFolder {
             do {
-                let written = try engine.writeWorkingTakes(to: folder)
+                let written = try engine.writeWorkingTakes(to: folder, channelNames: voices.map(\.name))
                 for (index, url) in written {
                     if voices.indices.contains(index) {
                         voices[index].fileURL = url

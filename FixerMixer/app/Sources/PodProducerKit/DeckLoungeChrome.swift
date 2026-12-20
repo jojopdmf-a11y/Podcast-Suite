@@ -19,10 +19,8 @@ struct DeckDSPChrome: Equatable {
         hidden = false
     }
 
-    /// Selecting a strip or Master brings the panel back on that channel.
-    mutating func selectChannel() {
-        if allowHiding { hidden = false }
-    }
+    /// Selecting a strip or Master leaves the panel where Show DSP / Hide DSP put it.
+    mutating func selectChannel() {}
 }
 
 /// Lounge mixdown label. Header buttons are uppercase text; the style does not change case.

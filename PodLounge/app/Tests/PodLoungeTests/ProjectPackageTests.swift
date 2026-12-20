@@ -760,12 +760,15 @@ private func expect<T: Error & Equatable>(
     #expect(try Data(contentsOf: original) == originalBytes)
     #expect(adopted.producedBy == "fixer")
     #expect(adopted.kind == .result)
+    #expect(adopted.displayName == "Speaker_1")
 
     let second = recovery.appendingPathComponent("Speaker_1.wav")
     try Data("take-two".utf8).write(to: second)
     let again = try package.adoptRecoveredResult(from: second, displayName: "Speaker_1", producedBy: "fixer")
     #expect(again.id != adopted.id)
     #expect(again.relativePath != adopted.relativePath)
+    #expect(again.displayName == "Speaker_1 2")
+    #expect(again.relativePath.hasSuffix("Speaker_1 2.wav"))
     #expect(try Data(contentsOf: adoptedURL) == Data("take-one".utf8))
     #expect(package.manifest.selectedAssetID == kept.id)
 

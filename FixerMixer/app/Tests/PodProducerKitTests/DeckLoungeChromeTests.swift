@@ -4,6 +4,44 @@ import SwiftUI
 import Testing
 @testable import PodProducerKit
 
+@Test func selectingAChannelLeavesDSPVisibilityAlone() {
+    var hidden = DeckDSPChrome(allowHiding: true)
+    hidden.hide()
+    hidden.selectChannel()
+    #expect(hidden.hidden)
+    #expect(hidden.panelVisible == false)
+    #expect(hidden.showsShowButton)
+    hidden.show()
+    hidden.selectChannel()
+    #expect(hidden.panelVisible)
+    #expect(hidden.showsHideButton)
+    #expect(hidden.hidden == false)
+
+    var shown = DeckDSPChrome(allowHiding: true)
+    shown.selectChannel()
+    #expect(shown.hidden == false)
+    #expect(shown.panelVisible)
+
+    var locked = DeckDSPChrome(allowHiding: false)
+    locked.hide()
+    locked.selectChannel()
+    #expect(locked.panelVisible)
+    #expect(locked.hidden == false)
+}
+
+@Test func meterMarksUseTheFaderDbListOnTheSixtyDbScale() {
+    #expect(MeterDbScaleMarks.faderMarks == [12, 0, -12, -24, -36, -48, -60])
+    #expect(MeterDbScaleMarks.marks == [0, -12, -24, -36, -48, -60])
+    #expect(MeterDbScaleMarks.marks == MeterDbScaleMarks.faderMarks.filter { $0 <= 0 && $0 >= -MeterDbScaleMarks.spanDb })
+    #expect(MeterDbScaleMarks.fractionFromTop(0) == 0)
+    #expect(abs(MeterDbScaleMarks.fractionFromTop(-12) - 0.2) < 0.0001)
+    #expect(abs(MeterDbScaleMarks.fractionFromTop(-30) - 0.5) < 0.0001)
+    #expect(MeterDbScaleMarks.fractionFromTop(-60) == 1)
+    #expect(MeterDbScaleMarks.label(0) == "0")
+    #expect(MeterDbScaleMarks.label(-12) == "-12")
+    #expect(MeterDbScaleMarks.label(-60) == "-60")
+}
+
 @Test @MainActor func hidingDSPIsOffUntilTheLoungeTurnsItOn() {
     let standalone = MixerSession()
     #expect(standalone.allowHidingDSP == false)
@@ -29,8 +67,8 @@ import Testing
     #expect(lounge.showsHideButton)
     lounge.hide()
     lounge.selectChannel()
-    #expect(lounge.panelVisible)
-    #expect(lounge.showsShowButton == false)
+    #expect(lounge.panelVisible == false)
+    #expect(lounge.showsShowButton)
 
     let session = MixerSession()
     session.allowHidingDSP = true

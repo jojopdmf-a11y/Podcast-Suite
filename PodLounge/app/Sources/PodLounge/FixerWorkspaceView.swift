@@ -18,7 +18,7 @@ struct FixerWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     RoomTitleText(workspace: .fixer, size: 18)
                     if session.fixerRecording {
-                        Text("Back to Lounge does not stop a take.")
+                        Text("Stop recording to return to Lounge.")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(LoungeTheme.amber)
                             .lineLimit(1)

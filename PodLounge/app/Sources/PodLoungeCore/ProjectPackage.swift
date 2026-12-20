@@ -480,6 +480,9 @@ public final class ProjectPackage {
         let ext = Self.storageExtension(for: resolved)
         let display = Self.sanitizedDisplayName(displayName)
         let fileName = try allocateDepotFileName(displayName: display, ext: ext, kind: .result)
+        // TheValet shows the stored name, including "Terry 2" when that stem was already used.
+        let storedStem = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
+        let shown = storedStem.isEmpty ? display : storedStem
         let relativePath = "\(mediaDirectory(for: .result))/\(fileName)"
         let destination = try Self.locate(relativePath: relativePath, kind: .result, in: rootURL)
         if fm.fileExists(atPath: destination.path) {
@@ -497,7 +500,7 @@ public final class ProjectPackage {
         }
         let asset = DepotAsset(
             id: UUID().uuidString.lowercased(),
-            displayName: display,
+            displayName: shown,
             kind: .result,
             relativePath: relativePath,
             byteCount: Self.byteCount(at: destination),
