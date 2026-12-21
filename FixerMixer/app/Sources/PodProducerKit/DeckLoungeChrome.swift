@@ -206,6 +206,17 @@ enum ChannelStripBayFloor {
     static var loungeCompact: CGFloat { points(showsRemoveButton: false, compact: true) }
 }
 
+/// All Tracks versus the single waveform. Only the All Tracks button and the one-track button change it.
+struct DeckWaveformScope: Equatable {
+    var showAllTracks = false
+
+    mutating func showAll() { showAllTracks = true }
+    mutating func showOne() { showAllTracks = false }
+
+    /// Selecting a strip or Master leaves the waveform where the button put it.
+    mutating func selectChannel() {}
+}
+
 /// Waveform column heights. The Lounge cap keeps All Tracks from growing with the lane count.
 enum DeckWaveformColumn {
     static let oneTrack: CGFloat = 140

@@ -1,8 +1,9 @@
 import Foundation
 
 /// File names and which samples to keep when a take stops.
-/// The first save writes each non-empty strip. A later save writes only the audio captured
-/// on the channels that recorded, and leaves every earlier file alone.
+/// A channel that recorded writes only the audio captured on that take.
+/// A first save with no separate take still writes each non-empty strip.
+/// Earlier files in the folder are left alone.
 enum WorkingTakeSave {
     struct Request {
         var index: Int
@@ -83,16 +84,20 @@ enum WorkingTakeSave {
         return used
     }
 
-    /// First save (`laterTake == false`) writes every non-empty buffer.
-    /// A later save writes `recorded` only, and skips channels that did not record.
+    /// When `recorded` is present, that take is the file — including the first save after a project
+    /// is opened again. A first save with no recorded samples writes the non-empty buffer.
+    /// A later save skips channels that did not record.
     static func files(requests: [Request], laterTake: Bool, occupied: Set<String>) -> [File] {
         var used = occupied
         var out: [File] = []
+        let anyRecorded = requests.contains { $0.recorded?.isEmpty == false }
         for request in requests {
             let samples: [Float]
-            if laterTake {
-                guard let recorded = request.recorded, recorded.isEmpty == false else { continue }
+            if let recorded = request.recorded {
+                guard recorded.isEmpty == false else { continue }
                 samples = recorded
+            } else if laterTake || anyRecorded {
+                continue
             } else {
                 guard request.buffer.isEmpty == false else { continue }
                 samples = request.buffer

@@ -45,6 +45,19 @@ import Testing
     #expect(second[0].index == 0)
     #expect(second[0].baseName == "Terry 2")
     #expect(second[0].samples == [0.4])
+
+    let reopened = WorkingTakeSave.files(
+        requests: [
+            .init(index: 0, speakerNumber: 1, channelName: "Terry", buffer: [0.2, 0.2, 0.4], recorded: [0.4]),
+            .init(index: 1, speakerNumber: 2, channelName: "Rick", buffer: [0.1, 0.1], recorded: nil),
+        ],
+        laterTake: false,
+        occupied: ["terry"]
+    )
+    #expect(reopened.count == 1)
+    #expect(reopened[0].index == 0)
+    #expect(reopened[0].baseName == "Terry 2")
+    #expect(reopened[0].samples == [0.4])
 }
 
 @Test func spliceKeepsAudioOutsideTheTake() {
@@ -213,6 +226,52 @@ import Testing
     #expect(engine.voiceSamplesForTest(0) == terryTrack)
     #expect(Array(engine.voiceSamplesForTest(0).prefix(40)) == earlierTerry)
     #expect(engine.voiceSamplesForTest(1) == earlierRick)
+}
+
+@Test func aNewTakeAfterLoadingExistingAudioWritesOnlyThatTake() throws {
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("reopen-take-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    let earlier = Array(repeating: Float(0.25), count: 80)
+    let added = Array(repeating: Float(0.5), count: 20)
+    let track = WorkingTakeSave.splice(old: earlier, punch: 80, take: added)
+    let recording = scratch.appendingPathComponent("Speaker_1.recording.wav")
+    try WAVIO.write(
+        url: recording,
+        buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: added)
+    )
+    let recordingBytes = try Data(contentsOf: recording)
+
+    let firstFile = scratch.appendingPathComponent("Terry.wav")
+    try Data("earlier-take".utf8).write(to: firstFile)
+    let firstBytes = try Data(contentsOf: firstFile)
+    let idle = scratch.appendingPathComponent("Rick.wav")
+    try Data("rick-stays".utf8).write(to: idle)
+
+    let engine = MixerEngine()
+    engine.stageWorkingTakesForTest(
+        buffers: [track, Array(repeating: 0.1, count: 80)],
+        speakerNumbers: [1, 2],
+        sampleRate: 48_000,
+        recordedFiles: [0: recording],
+        priorSaves: 0,
+        recordDisabled: [1]
+    )
+    let written = try engine.writeWorkingTakes(to: scratch, channelNames: ["Terry", "Rick"])
+    #expect(written.count == 1)
+    let saved = try #require(written[0])
+    #expect(saved.lastPathComponent == "Terry 2.wav")
+    #expect(try Data(contentsOf: saved) == recordingBytes)
+    #expect(try WAVIO.load(url: saved).samples.count == added.count)
+    #expect(engine.voiceSamplesForTest(0) == track)
+    #expect(Array(engine.voiceSamplesForTest(0).prefix(80)) == earlier)
+    #expect(engine.voiceSamplesForTest(1) == Array(repeating: Float(0.1), count: 80))
+    #expect(try Data(contentsOf: firstFile) == firstBytes)
+    #expect(try Data(contentsOf: idle) == Data("rick-stays".utf8))
+    #expect(FileManager.default.fileExists(atPath: scratch.appendingPathComponent("Rick 2.wav").path) == false)
+    #expect(FileManager.default.fileExists(atPath: recording.path))
 }
 
 @Test func theFirstSaveSkipsAChannelWhoseRecordButtonIsOff() throws {

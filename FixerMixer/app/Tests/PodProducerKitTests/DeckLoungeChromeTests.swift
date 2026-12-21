@@ -4,6 +4,26 @@ import SwiftUI
 import Testing
 @testable import PodProducerKit
 
+@Test func selectingAChannelOrMasterLeavesAllTracksAlone() {
+    var allTracks = DeckWaveformScope()
+    allTracks.showAll()
+    #expect(allTracks.showAllTracks)
+    allTracks.selectChannel()
+    #expect(allTracks.showAllTracks)
+    allTracks.selectChannel()
+    #expect(allTracks.showAllTracks)
+
+    var oneTrack = DeckWaveformScope()
+    #expect(oneTrack.showAllTracks == false)
+    oneTrack.selectChannel()
+    #expect(oneTrack.showAllTracks == false)
+    oneTrack.showAll()
+    oneTrack.showOne()
+    #expect(oneTrack.showAllTracks == false)
+    oneTrack.selectChannel()
+    #expect(oneTrack.showAllTracks == false)
+}
+
 @Test func selectingAChannelLeavesDSPVisibilityAlone() {
     var hidden = DeckDSPChrome(allowHiding: true)
     hidden.hide()
