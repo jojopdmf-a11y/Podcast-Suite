@@ -109,6 +109,16 @@ enum WorkingTakeSave {
         return out
     }
 
+    /// Splices takes in saved order. A later punch overwrites from its `startFrame`.
+    /// A start past the audio already placed leaves silence in the gap.
+    static func reconstruct(takes: [(startFrame: Int, samples: [Float])]) -> [Float] {
+        var merged: [Float] = []
+        for take in takes {
+            merged = splice(old: merged, punch: take.startFrame, take: take.samples)
+        }
+        return merged
+    }
+
     /// Same splice the track uses: audio before the punch stays, then the take, then whatever followed it.
     static func splice(old: [Float], punch: Int, take: [Float]) -> [Float] {
         let punch = max(0, punch)
