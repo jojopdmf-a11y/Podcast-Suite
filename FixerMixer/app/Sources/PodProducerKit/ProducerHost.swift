@@ -166,17 +166,38 @@ public enum ProducerLeaveGate {
     }
 }
 
+/// One take on a channel timeline. `startFrame` is where the punch landed.
+/// Older projects omit the list and keep a single asset, which opens at frame 0.
+public struct ProducerTakePlacement: Codable, Equatable, Sendable {
+    public var assetID: String
+    public var startFrame: Int
+
+    public init(assetID: String, startFrame: Int) {
+        self.assetID = assetID
+        self.startFrame = startFrame
+    }
+}
+
 public struct ProducerDepotTrack: Codable, Equatable, Sendable {
     public var assetID: String?
     public var role: String
     public var speakerNumber: Int?
     public var name: String
+    /// Ordered takes for this channel. Nil on older projects.
+    public var takes: [ProducerTakePlacement]?
 
-    public init(assetID: String?, role: String, speakerNumber: Int?, name: String) {
+    public init(
+        assetID: String?,
+        role: String,
+        speakerNumber: Int?,
+        name: String,
+        takes: [ProducerTakePlacement]? = nil
+    ) {
         self.assetID = assetID
         self.role = role
         self.speakerNumber = speakerNumber
         self.name = name
+        self.takes = takes
     }
 }
 

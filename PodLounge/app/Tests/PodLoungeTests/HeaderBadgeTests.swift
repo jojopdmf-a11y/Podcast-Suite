@@ -4,12 +4,15 @@ import Testing
 @testable import PodLounge
 
 @Test @MainActor func headerBadgeLoadsTheIconAndStaysThirtyTwoPoints() throws {
+    let app = NSApplication.shared
+    if app.activationPolicy() == .prohibited {
+        app.setActivationPolicy(.accessory)
+    }
     #expect(PodParlorBadge.side == 32)
     #expect(PodParlorBadge.resourceName == "PodParlorBadge")
 
     let image = try #require(PodParlorBadge.image)
-    let tiff = try #require(image.tiffRepresentation)
-    let source = try #require(NSBitmapImageRep(data: tiff))
+    let source = try #require(bitmapRep(from: image))
     #expect(source.pixelsWide >= 512)
     #expect(source.pixelsHigh >= 512)
     // The crop is the tile. A full icon-grid PNG would still be transparent
@@ -24,6 +27,7 @@ import Testing
 
     let renderer = ImageRenderer(content: PodParlorHeaderBadge())
     renderer.scale = 2
+    renderer.proposedSize = ProposedViewSize(width: PodParlorBadge.side, height: PodParlorBadge.side)
     let rendered = try #require(renderer.cgImage)
     #expect(rendered.width == 64)
     #expect(rendered.height == 64)
@@ -81,13 +85,55 @@ private struct BadgeColorStats {
     var maxY = 0
 }
 
+/// TIFF when AppKit can make one, otherwise the image's own bitmap or a device-RGB draw.
+/// A headless runner often has no display profile, so this does not require `.sRGB` up front.
+private func bitmapRep(from image: NSImage) -> NSBitmapImageRep? {
+    if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff), rep.pixelsWide > 0 {
+        return rep
+    }
+    let reps = image.representations.compactMap { $0 as? NSBitmapImageRep }
+    if let best = reps.max(by: { $0.pixelsWide < $1.pixelsWide }), best.pixelsWide > 0 {
+        return best
+    }
+    var proposed = NSRect(origin: .zero, size: image.size)
+    if let cg = image.cgImage(forProposedRect: &proposed, context: nil, hints: nil) {
+        return NSBitmapImageRep(cgImage: cg)
+    }
+    let width = max(1, Int(image.size.width.rounded()))
+    let height = max(1, Int(image.size.height.rounded()))
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: width,
+        pixelsHigh: height,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: width * 4,
+        bitsPerPixel: 32
+    ) else { return nil }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    image.draw(in: NSRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+    NSGraphicsContext.restoreGraphicsState()
+    return rep
+}
+
+private func readableColor(_ rep: NSBitmapImageRep, x: Int, y: Int) -> NSColor? {
+    guard let color = rep.colorAt(x: x, y: y) else { return nil }
+    if let srgb = color.usingColorSpace(.sRGB) { return srgb }
+    if let device = color.usingColorSpace(.deviceRGB) { return device }
+    return color
+}
+
 private func colorStats(_ rep: NSBitmapImageRep, step: Int) -> BadgeColorStats {
     var stats = BadgeColorStats()
     var y = 0
     while y < rep.pixelsHigh {
         var x = 0
         while x < rep.pixelsWide {
-            if let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), color.alphaComponent >= 0.15 {
+            if let color = readableColor(rep, x: x, y: y), color.alphaComponent >= 0.15 {
                 stats.opaque += 1
                 stats.minX = min(stats.minX, x)
                 stats.minY = min(stats.minY, y)
@@ -112,5 +158,5 @@ private func colorStats(_ rep: NSBitmapImageRep, step: Int) -> BadgeColorStats {
 }
 
 private func alpha(_ rep: NSBitmapImageRep, x: Int, y: Int) -> CGFloat {
-    rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.alphaComponent ?? 0
+    readableColor(rep, x: x, y: y)?.alphaComponent ?? 0
 }

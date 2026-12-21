@@ -271,6 +271,13 @@ enum ChannelDSPSlot: String, CaseIterable, Codable, Identifiable, Hashable {
     }
 }
 
+/// One recorded span on a channel. `fileURL` is the take file; `assetID` is its Valet asset once adopted.
+struct ChannelTimelineTake: Equatable {
+    var assetID: String?
+    var fileURL: URL?
+    var startFrame: Int
+}
+
 struct ChannelStripState: Identifiable, Equatable {
     var id: Int
     var name: String
@@ -280,6 +287,8 @@ struct ChannelStripState: Identifiable, Equatable {
     var fileURL: URL?
     /// Depot asset id when this strip was loaded from a Pod Lounge project.
     var depotAssetID: String? = nil
+    /// Ordered takes. Nil means an older single file at frame 0 (`fileURL` / `depotAssetID`).
+    var timelineTakes: [ChannelTimelineTake]? = nil
     var mute: Bool = false
     var solo: Bool = false
     /// Bypass all DSP (EQ + voice FX); fader/pan/mute still apply.
@@ -334,6 +343,7 @@ struct ChannelStripState: Identifiable, Equatable {
             && lhs.speakerNumber == rhs.speakerNumber
             && lhs.fileURL == rhs.fileURL
             && lhs.depotAssetID == rhs.depotAssetID
+            && lhs.timelineTakes == rhs.timelineTakes
             && lhs.mute == rhs.mute
             && lhs.solo == rhs.solo
             && lhs.dspBypass == rhs.dspBypass
@@ -1117,11 +1127,7 @@ final class MixerSession: ObservableObject {
         if let folder = sourceFolder {
             do {
                 let written = try engine.writeWorkingTakes(to: folder, channelNames: voices.map(\.name))
-                for (index, url) in written {
-                    if voices.indices.contains(index) {
-                        voices[index].fileURL = url
-                    }
-                }
+                noteWrittenTakes(written)
                 let mixURL = MixerMixFile.sidecarURL(in: folder)
                 try MixerMixFile.write(MixerMixFile.make(from: self), to: mixURL)
                 lastMixURL = mixURL
@@ -1635,6 +1641,7 @@ final class MixerSession: ObservableObject {
             ch.inputChannel = kept.inputChannel
             ch.recordEnabled = kept.recordEnabled
             ch.muteSpans = kept.muteSpans
+            ch.timelineTakes = kept.timelineTakes
             if let peer = kept.linkedPeerID {
                 ch.linkedPeerID = oldVoiceIDToSlot[peer]
             }
@@ -2205,6 +2212,58 @@ final class MixerSession: ObservableObject {
         status = "Drop audio, a TheStrip folder, or use New Track to record from your interface."
     }
 
+    /// Writes the take that just stopped into each channel's timeline, then points the strip at that file.
+    /// Channels that did not record are left alone, including their saved take list.
+    /// A whole-strip save does not append a second copy of audio that is already listed.
+    func noteWrittenTakes(_ written: [Int: URL]) {
+        let starts = engine.writtenTakeStartFrames()
+        let spans = engine.lastWriteWasSpanTakes()
+        for (index, url) in written {
+            guard voices.indices.contains(index) else { continue }
+            if spans {
+                var list = voices[index].timelineTakes ?? []
+                if voices[index].timelineTakes == nil, let previous = voices[index].fileURL {
+                    let previousPath = previous.standardizedFileURL.resolvingSymlinksInPath().path
+                    let newPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+                    if previousPath != newPath {
+                        list.append(
+                            ChannelTimelineTake(
+                                assetID: voices[index].depotAssetID,
+                                fileURL: previous,
+                                startFrame: 0
+                            )
+                        )
+                    }
+                }
+                list.append(
+                    ChannelTimelineTake(
+                        assetID: nil,
+                        fileURL: url,
+                        startFrame: max(0, starts[index] ?? 0)
+                    )
+                )
+                voices[index].timelineTakes = list
+                voices[index].fileURL = url
+            } else if voices[index].timelineTakes == nil && voices[index].fileURL == nil {
+                voices[index].timelineTakes = [
+                    ChannelTimelineTake(assetID: nil, fileURL: url, startFrame: 0)
+                ]
+                voices[index].fileURL = url
+            } else if voices[index].timelineTakes == nil {
+                voices[index].fileURL = url
+            }
+        }
+    }
+
+    /// Test seam. Saves staged takes the way Stop does, without the microphone.
+    func saveWorkingTakesForTest() throws {
+        guard let folder = sourceFolder else {
+            throw MixerError.engine("No session folder")
+        }
+        let written = try engine.writeWorkingTakes(to: folder, channelNames: voices.map(\.name))
+        noteWrittenTakes(written)
+    }
+
     func producerDocument() -> ProducerSessionDocument {
         var tracks: [ProducerDepotTrack] = []
         for voice in voices {
@@ -2213,7 +2272,8 @@ final class MixerSession: ObservableObject {
                     assetID: voice.depotAssetID,
                     role: "speaker",
                     speakerNumber: voice.speakerNumber,
-                    name: voice.name
+                    name: voice.name,
+                    takes: persistedTakes(for: voice)
                 )
             )
         }
@@ -2238,10 +2298,23 @@ final class MixerSession: ObservableObject {
         return ProducerSessionDocument(tracks: tracks, mixJSON: mix)
     }
 
+    private func persistedTakes(for voice: ChannelStripState) -> [ProducerTakePlacement]? {
+        guard let takes = voice.timelineTakes else { return nil }
+        let placed = takes.compactMap { take -> ProducerTakePlacement? in
+            guard let id = take.assetID, id.isEmpty == false else { return nil }
+            return ProducerTakePlacement(assetID: id, startFrame: max(0, take.startFrame))
+        }
+        return placed.isEmpty ? nil : placed
+    }
+
     func restoreProducerDocument(_ document: ProducerSessionDocument, urlForAssetID: (String) -> URL?) {
         if isRecording { return }
         let speakers = document.tracks.filter { $0.role == "speaker" }
         let beds = document.tracks.filter { $0.role == "stereo" }
+        if speakers.contains(where: { $0.takes?.isEmpty == false }) {
+            restoreTimeline(speakers: speakers, beds: beds, mixJSON: document.mixJSON, urlForAssetID: urlForAssetID)
+            return
+        }
         var labeled: [(url: URL, assetID: String)] = []
         var blankSpeakers = 0
         for track in speakers {
@@ -2325,6 +2398,20 @@ final class MixerSession: ObservableObject {
     func retargetTake(from oldURL: URL, to newURL: URL, assetID: String) {
         let old = oldURL.standardizedFileURL.resolvingSymlinksInPath().path
         for index in voices.indices {
+            if var takes = voices[index].timelineTakes {
+                var changed = false
+                for takeIndex in takes.indices {
+                    guard let current = takes[takeIndex].fileURL else { continue }
+                    if current.standardizedFileURL.resolvingSymlinksInPath().path == old {
+                        takes[takeIndex].fileURL = newURL
+                        takes[takeIndex].assetID = assetID
+                        changed = true
+                    }
+                }
+                if changed {
+                    voices[index].timelineTakes = takes
+                }
+            }
             guard let current = voices[index].fileURL else { continue }
             if current.standardizedFileURL.resolvingSymlinksInPath().path == old {
                 voices[index].fileURL = newURL
@@ -2332,6 +2419,109 @@ final class MixerSession: ObservableObject {
             }
         }
         onParametersSynced?()
+    }
+
+    /// Rebuilds every speaker from its saved take list. A missing file is skipped.
+    /// The project still opens, and the takes that remain are spliced in list order.
+    private func restoreTimeline(
+        speakers: [ProducerDepotTrack],
+        beds: [ProducerDepotTrack],
+        mixJSON: String,
+        urlForAssetID: (String) -> URL?
+    ) {
+        if isPlaying || isRecordStandby {
+            engine.stop()
+            isPlaying = false
+            isRecordStandby = false
+        }
+        var builtVoices: [ChannelStripState] = []
+        var takeFiles: [[MixerEngine.VoiceTakeSource]] = []
+        for track in speakers {
+            if builtVoices.count >= StripperFolderLoader.maxSpeakers { break }
+            let number = track.speakerNumber ?? (builtVoices.count + 1)
+            var channel = ChannelStripState.voice(
+                slot: builtVoices.count,
+                speakerNumber: number,
+                name: track.name.isEmpty ? "SPK \(number)" : track.name
+            )
+            applyNewSpeakerDefaults(to: &channel)
+            if let saved = track.takes, saved.isEmpty == false {
+                var timeline: [ChannelTimelineTake] = []
+                var files: [MixerEngine.VoiceTakeSource] = []
+                for take in saved {
+                    let url = urlForAssetID(take.assetID)
+                    let start = max(0, take.startFrame)
+                    timeline.append(ChannelTimelineTake(assetID: take.assetID, fileURL: url, startFrame: start))
+                    if let url {
+                        files.append(MixerEngine.VoiceTakeSource(url: url, startFrame: start))
+                    }
+                }
+                channel.timelineTakes = timeline
+                if let last = timeline.last(where: { $0.fileURL != nil }) {
+                    channel.fileURL = last.fileURL
+                    channel.depotAssetID = last.assetID
+                } else if let first = timeline.first {
+                    channel.depotAssetID = first.assetID
+                }
+                builtVoices.append(channel)
+                takeFiles.append(files)
+            } else if let id = track.assetID, let url = urlForAssetID(id) {
+                channel.fileURL = url
+                channel.depotAssetID = id
+                channel.timelineTakes = nil
+                builtVoices.append(channel)
+                takeFiles.append([MixerEngine.VoiceTakeSource(url: url, startFrame: 0)])
+            } else if track.assetID == nil {
+                builtVoices.append(channel)
+                takeFiles.append([])
+            }
+        }
+        var builtBeds: [ChannelStripState] = []
+        var bedURLs: [URL] = []
+        for track in beds {
+            guard builtBeds.count < StripperFolderLoader.maxStereo else { break }
+            guard let id = track.assetID, let url = urlForAssetID(id) else { continue }
+            var bed = ChannelStripState.stereo(
+                slot: builtBeds.count,
+                name: track.name.isEmpty ? nil : track.name
+            )
+            bed.fileURL = url
+            bed.depotAssetID = id
+            builtBeds.append(bed)
+            bedURLs.append(url)
+        }
+        if builtVoices.isEmpty && builtBeds.isEmpty && mixJSON.isEmpty {
+            closeMixer()
+            return
+        }
+        do {
+            try engine.load(
+                voiceTakes: takeFiles,
+                speakerNumbers: builtVoices.map { $0.speakerNumber ?? ($0.id + 1) },
+                stereoURLs: bedURLs,
+                sampleRateHint: nil
+            )
+            voices = builtVoices
+            stereos = builtBeds
+            mixerOpen = true
+            replaceChannelOrderFromCurrentStrips()
+            pruneBrokenMonoLinks()
+            sampleRate = engine.sampleRate
+            frameCount = engine.frameCount
+            playheadFrame = 0
+            loungePlayStartFrame = 0
+            if let first = voices.first {
+                selectedChannelID = first.id
+            } else if let firstBed = stereos.first {
+                selectedChannelID = firstBed.id
+            }
+            refreshWaveform()
+            syncRTASource()
+            applyMixJSON(mixJSON)
+            status = "Loaded \(voices.count + stereos.count) track(s) · \(Int(sampleRate)) Hz · \(formatDuration(frames: frameCount, rate: sampleRate))"
+        } catch {
+            status = error.localizedDescription
+        }
     }
 
     func applyMixSettings(from url: URL) {

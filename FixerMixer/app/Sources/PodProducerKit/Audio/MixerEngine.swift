@@ -8,6 +8,7 @@ private struct StagedTakeFile {
     var voiceIndex: Int
     var file: URL
     var merged: Bool
+    var startFrame: Int
 }
 
 private struct RenderDelivery {
@@ -130,6 +131,10 @@ final class MixerEngine: @unchecked Sendable {
     private var stagedTakeFiles: [StagedTakeFile] = []
     /// How many times a take has been saved on this mixer. A save with no staged take still writes whole strips once.
     private var workingTakesSaved = 0
+    /// Punch frame for each file written by the last `writeWorkingTakes`.
+    private var lastWrittenStartFrames: [Int: Int] = [:]
+    /// True when the last save copied staged take files. False when it wrote whole strips.
+    private var lastWrittenTakesWereSpans = false
     private(set) var recordDropoutCount: Int = 0
     /// Disk-write failures during the last take (disk full / I/O error).
     private(set) var recordWriteFailures: Int = 0
@@ -428,6 +433,149 @@ final class MixerEngine: @unchecked Sendable {
         lock.unlock()
         holdsLock = false
         publishWaveformCache(voices: snapVoices, stereos: snapStereos, stereoChannels: snapChannels, frames: snapFrames)
+    }
+
+    /// One file in a channel's saved take list.
+    struct VoiceTakeSource {
+        var url: URL
+        var startFrame: Int
+    }
+
+    /// Loads each voice by splicing its takes in order. A missing or unreadable file is skipped.
+    /// An empty take list is a silent strip. Stereo beds stay one file each.
+    func load(
+        voiceTakes: [[VoiceTakeSource]],
+        speakerNumbers: [Int],
+        stereoURLs: [URL],
+        sampleRateHint: Double?,
+        progress: ((Double, String) -> Void)? = nil
+    ) throws {
+        stop()
+        lock.lock()
+        var holdsLock = true
+        defer { if holdsLock { lock.unlock() } }
+
+        var rate: Double?
+        var frames = 0
+        voiceBuffers = []
+        self.speakerNumbers = []
+        self.stemNames = []
+        stagedTakeFiles = []
+        workingTakesSaved = 0
+        lastWrittenStartFrames = [:]
+        lastWrittenTakesWereSpans = false
+        voiceBuffers.reserveCapacity(voiceTakes.count)
+
+        let totalSteps = max(1, voiceTakes.count + min(stereoURLs.count, StripperFolderLoader.maxStereo))
+        var step = 0
+
+        for (i, takes) in voiceTakes.enumerated() {
+            let num = speakerNumbers.indices.contains(i) ? speakerNumbers[i] : (i + 1)
+            self.speakerNumbers.append(num)
+            self.stemNames.append("Speaker_\(num)")
+            var mono: [Float] = []
+            for take in takes {
+                guard FileManager.default.fileExists(atPath: take.url.path) else { continue }
+                let buf: WAVIO.Buffer
+                do {
+                    buf = try MixerAudioIO.load(url: take.url, targetSampleRate: rate)
+                } catch {
+                    continue
+                }
+                if let existing = rate, abs(existing - buf.sampleRate) > 0.5 {
+                    continue
+                }
+                rate = buf.sampleRate
+                mono = WorkingTakeSave.splice(
+                    old: mono,
+                    punch: take.startFrame,
+                    take: Self.monoMix(buf)
+                )
+            }
+            voiceBuffers.append(mono)
+            frames = max(frames, mono.count)
+            step += 1
+            progress?(Double(step) / Double(totalSteps), "Loading speakers…")
+        }
+
+        stereoBuffers = []
+        stereoChannelCounts = []
+        stereoProcessors = []
+        stereoMuteSpans = []
+        for url in stereoURLs.prefix(StripperFolderLoader.maxStereo) {
+            let buf = try MixerAudioIO.load(url: url, targetSampleRate: rate)
+            if let existing = rate, abs(existing - buf.sampleRate) > 0.5 {
+                throw MixerError.loadFailed("Sample rate mismatch in \(url.lastPathComponent)")
+            }
+            rate = buf.sampleRate
+            let stereo = Self.interleavedStereo(buf)
+            stereoBuffers.append(stereo.samples)
+            stereoChannelCounts.append(stereo.channels)
+            frames = max(frames, buf.frameCount)
+            var proc = ChannelProcessor(isStereo: true, hasVoiceFX: false)
+            proc.configure(sampleRate: rate ?? sampleRateHint ?? 44100)
+            stereoProcessors.append(proc)
+            stereoMuteSpans.append([])
+            step += 1
+            progress?(Double(step) / Double(totalSteps), url.lastPathComponent)
+        }
+
+        for i in voiceBuffers.indices {
+            if voiceBuffers[i].count < frames {
+                voiceBuffers[i].append(contentsOf: repeatElement(Float(0), count: frames - voiceBuffers[i].count))
+            }
+        }
+        for i in stereoBuffers.indices {
+            let ch = max(1, stereoChannelCounts.indices.contains(i) ? stereoChannelCounts[i] : 2)
+            let need = frames * ch
+            if stereoBuffers[i].count < need {
+                stereoBuffers[i].append(contentsOf: repeatElement(Float(0), count: need - stereoBuffers[i].count))
+            }
+        }
+
+        voiceCount = voiceBuffers.count
+        sampleRate = rate ?? sampleRateHint ?? 44100
+        frameCount = frames
+        playhead = 0
+
+        processors = (0..<voiceCount).map { _ in ChannelProcessor(isStereo: false, hasVoiceFX: true) }
+        for i in processors.indices {
+            processors[i].configure(sampleRate: sampleRate)
+            processors[i].reset()
+        }
+        for i in stereoProcessors.indices {
+            stereoProcessors[i].configure(sampleRate: sampleRate)
+            stereoProcessors[i].reset()
+        }
+
+        meterPre = Array(repeating: 0, count: meterSlotCount)
+        meterPost = Array(repeating: 0, count: meterSlotCount)
+        autoBalancer.resize(to: voiceCount)
+        autoBalancer.reset()
+        masterComp.reset()
+        voiceMuteSpans = Array(repeating: [], count: voiceCount)
+        resetNoiseReductionLocked(count: voiceCount)
+        let snapVoices = voiceBuffers
+        let snapStereos = stereoBuffers
+        let snapChannels = stereoChannelCounts
+        let snapFrames = frameCount
+        lock.unlock()
+        holdsLock = false
+        publishWaveformCache(voices: snapVoices, stereos: snapStereos, stereoChannels: snapChannels, frames: snapFrames)
+    }
+
+    private static func monoMix(_ buf: WAVIO.Buffer) -> [Float] {
+        var mono: [Float] = []
+        mono.reserveCapacity(buf.frameCount)
+        let ch = max(1, buf.channelCount)
+        for f in 0..<buf.frameCount {
+            var sum: Float = 0
+            for c in 0..<ch {
+                sum += buf.samples[f * ch + c]
+            }
+            mono.append(sum / Float(ch))
+        }
+        return mono
     }
 
     private static func interleavedStereo(_ buf: WAVIO.Buffer) -> (samples: [Float], channels: Int) {
@@ -1412,11 +1560,13 @@ final class MixerEngine: @unchecked Sendable {
                 recordKeptFiles = failed.map(\.file)
             }
             let failedIDs = Set(failed.map(\.voiceIndex))
+            let punch = max(0, session.punchStartFrame)
             let staged = session.armed.map { item in
                 StagedTakeFile(
                     voiceIndex: item.voiceIndex,
                     file: session.folder.appendingPathComponent(item.file),
-                    merged: failedIDs.contains(item.voiceIndex) == false
+                    merged: failedIDs.contains(item.voiceIndex) == false,
+                    startFrame: punch
                 )
             }
             lock.lock()
@@ -1688,10 +1838,12 @@ final class MixerEngine: @unchecked Sendable {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var used = WorkingTakeSave.occupiedBases(in: folder)
         var written: [Int: URL] = [:]
+        var starts: [Int: Int] = [:]
         let stagedTake = staged.contains { item in
             item.merged && disabled.contains(item.voiceIndex) == false
         }
-        if later || stagedTake {
+        let spanWrite = later || stagedTake
+        if spanWrite {
             for item in staged where item.merged && disabled.contains(item.voiceIndex) == false {
                 guard FileManager.default.fileExists(atPath: item.file.path) else { continue }
                 let num = nums.indices.contains(item.voiceIndex) ? nums[item.voiceIndex] : (item.voiceIndex + 1)
@@ -1701,6 +1853,7 @@ final class MixerEngine: @unchecked Sendable {
                 let url = folder.appendingPathComponent("\(unique).wav")
                 try FileManager.default.copyItem(at: item.file, to: url)
                 written[item.voiceIndex] = url
+                starts[item.voiceIndex] = max(0, item.startFrame)
             }
         } else {
             for (i, buf) in voices.enumerated() {
@@ -1717,6 +1870,7 @@ final class MixerEngine: @unchecked Sendable {
                     do {
                         try FileManager.default.moveItem(at: src, to: url)
                         written[i] = url
+                        starts[i] = 0
                         continue
                     } catch {
                         // Fall through and write the in-memory buffer.
@@ -1728,13 +1882,30 @@ final class MixerEngine: @unchecked Sendable {
                     buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
                 )
                 written[i] = url
+                starts[i] = 0
             }
         }
         lock.lock()
+        lastWrittenStartFrames = starts
+        lastWrittenTakesWereSpans = spanWrite
         workingTakesSaved += 1
         stagedTakeFiles = []
         lock.unlock()
         return written
+    }
+
+    /// Punch frame for each channel written by the last `writeWorkingTakes`.
+    func writtenTakeStartFrames() -> [Int: Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastWrittenStartFrames
+    }
+
+    /// The last save copied punch spans. A whole-strip save is not a new timeline take.
+    func lastWriteWasSpanTakes() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastWrittenTakesWereSpans
     }
 
     /// Removes leftover `Speaker_N.recording.wav` files after the canonical takes are saved.
@@ -2390,7 +2561,8 @@ final class MixerEngine: @unchecked Sendable {
         sampleRate: Double,
         recordedFiles: [Int: URL],
         priorSaves: Int,
-        recordDisabled: [Int] = []
+        recordDisabled: [Int] = [],
+        startFrames: [Int: Int] = [:]
     ) {
         lock.lock()
         voiceBuffers = buffers
@@ -2400,7 +2572,12 @@ final class MixerEngine: @unchecked Sendable {
         frameCount = buffers.map(\.count).max() ?? 0
         workingTakesSaved = priorSaves
         stagedTakeFiles = recordedFiles.map { index, url in
-            StagedTakeFile(voiceIndex: index, file: url, merged: true)
+            StagedTakeFile(
+                voiceIndex: index,
+                file: url,
+                merged: true,
+                startFrame: max(0, startFrames[index] ?? 0)
+            )
         }.sorted { $0.voiceIndex < $1.voiceIndex }
         renameRecording = [:]
         takeRecordDisabled = Set(recordDisabled)
