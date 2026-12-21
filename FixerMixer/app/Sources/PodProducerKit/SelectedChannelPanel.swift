@@ -765,6 +765,8 @@ struct RTAView: View {
     var bins: [Float]
     var apiStyle: Bool = false
 
+    @State private var hoveredBin: Int? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
@@ -773,28 +775,56 @@ struct RTAView: View {
                     .tracking(0.6)
                     .foregroundStyle(apiStyle ? APILook.accentBlue : MixerTheme.cyanDim)
                 Spacer()
-                Text("40 Hz  →  16 kHz")
+                Text(headerReadout)
                     .font(.system(size: 8, weight: .medium, design: .monospaced))
                     .foregroundStyle(apiStyle ? APILook.labelDim : MixerTheme.textSecondary)
+                    .lineLimit(1)
+                    .frame(minWidth: 108, alignment: .trailing)
             }
 
-            GeometryReader { geo in
-                let count = max(bins.count, 1)
-                let gap: CGFloat = 1.2
-                let barW = max(2, (geo.size.width - gap * CGFloat(count - 1)) / CGFloat(count))
-                HStack(alignment: .bottom, spacing: gap) {
-                    ForEach(0..<count, id: \.self) { i in
-                        let v = bins.indices.contains(i) ? bins[i] : 0
-                        let h = max(2, CGFloat(v) * geo.size.height)
-                        RoundedRectangle(cornerRadius: 1.2, style: .continuous)
-                            .fill(barColor(v))
-                            .frame(width: barW, height: h)
-                            .shadow(color: (apiStyle ? APILook.accentBlue : MixerTheme.cyan).opacity(0.25), radius: v > 0.64 ? 3 : 0)
+            VStack(spacing: 3) {
+                GeometryReader { geo in
+                    let count = max(bins.count, 1)
+                    let layout = RTAAnalyzer.barLayout(width: Double(geo.size.width), count: count)
+                    ZStack(alignment: .bottomLeading) {
+                        octaveGrid(in: geo.size)
+                        if let hoveredBin, hoveredBin < count {
+                            hoverHighlight(bin: hoveredBin, layout: layout, height: geo.size.height)
+                        }
+                        HStack(alignment: .bottom, spacing: CGFloat(layout.gap)) {
+                            ForEach(0..<count, id: \.self) { i in
+                                let v = bins.indices.contains(i) ? bins[i] : 0
+                                let h = max(2, CGFloat(v) * geo.size.height)
+                                RoundedRectangle(cornerRadius: 1.2, style: .continuous)
+                                    .fill(barColor(v))
+                                    .frame(width: CGFloat(layout.barWidth), height: h)
+                                    .brightness(hoveredBin == i ? 0.14 : 0)
+                                    .shadow(color: (apiStyle ? APILook.accentBlue : MixerTheme.cyan).opacity(0.25), radius: v > 0.64 ? 3 : 0)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    }
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let location):
+                            hoveredBin = RTAAnalyzer.displayBinIndex(
+                                x: Double(location.x),
+                                width: Double(geo.size.width),
+                                count: count
+                            )
+                        case .ended:
+                            hoveredBin = nil
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+
+                frequencyScale
+                    .frame(height: 11)
             }
-            .padding(8)
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(apiStyle ? Color.black.opacity(0.55) : MixerTheme.bgBottom.opacity(0.65))
@@ -804,6 +834,52 @@ struct RTAView: View {
                     .stroke(apiStyle ? APILook.border : MixerTheme.cyan.opacity(0.3), lineWidth: 1)
             )
         }
+    }
+
+    private var headerReadout: String {
+        guard let hoveredBin else { return RTAAnalyzer.defaultRangeLabel }
+        let height = bins.indices.contains(hoveredBin) ? bins[hoveredBin] : 0
+        return RTAAnalyzer.hoverReadout(bin: hoveredBin, normalizedHeight: height)
+    }
+
+    private func octaveGrid(in size: CGSize) -> some View {
+        let grid = apiStyle ? Color.white.opacity(0.10) : MixerTheme.cyan.opacity(0.12)
+        return ZStack(alignment: .topLeading) {
+            ForEach(RTAAnalyzer.octaveTickPositions(), id: \.hz) { tick in
+                let x = CGFloat(tick.x) * size.width
+                Rectangle()
+                    .fill(grid)
+                    .frame(width: 1, height: size.height)
+                    .offset(x: min(max(0, x - 0.5), max(0, size.width - 1)))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func hoverHighlight(bin: Int, layout: RTABarLayout, height: CGFloat) -> some View {
+        let fill = apiStyle ? Color.white.opacity(0.10) : MixerTheme.cyan.opacity(0.14)
+        return Rectangle()
+            .fill(fill)
+            .frame(width: CGFloat(layout.barWidth), height: height)
+            .offset(x: CGFloat(layout.x(forBin: bin)))
+            .allowsHitTesting(false)
+    }
+
+    private var frequencyScale: some View {
+        GeometryReader { geo in
+            let placements = RTAAnalyzer.axisLabelPlacements(width: Double(geo.size.width))
+            ZStack(alignment: .topLeading) {
+                ForEach(placements, id: \.hz) { placement in
+                    Text(placement.label)
+                        .font(.system(size: 7, weight: .medium, design: .monospaced))
+                        .foregroundStyle(apiStyle ? APILook.labelDim.opacity(0.85) : MixerTheme.textSecondary.opacity(0.85))
+                        .lineLimit(1)
+                        .frame(width: CGFloat(placement.width), alignment: .center)
+                        .offset(x: CGFloat(placement.leadingX))
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     private func barColor(_ v: Float) -> Color {
