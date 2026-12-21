@@ -23,7 +23,7 @@ struct ContentView: View {
     @State private var exportFolder: URL?
     @State private var exportSampleRate: MixerBounceRate = .native
     @State private var exportFormat: MixerBounceFormat = .wav16
-    @State private var showAllWaveforms = false
+    @State private var waveformScope = DeckWaveformScope()
     @State private var reorderStrips = false
     @State private var reorderDropID: Int?
     @State private var confirmRemoveStrip = false
@@ -242,7 +242,7 @@ struct ContentView: View {
             dspHidden = true
         }
         if CommandLine.arguments.contains("-UITestAllTracks") {
-            showAllWaveforms = true
+            waveformScope.showAll()
         }
     }
 
@@ -737,7 +737,7 @@ struct ContentView: View {
         GeometryReader { geo in
             let fit = DeckWaveformColumn.columnHeights(
                 available: max(0, geo.size.height),
-                showAllTracks: showAllWaveforms,
+                showAllTracks: waveformScope.showAllTracks,
                 capAllTracks: session.capAllTracksWaveform
             )
             VStack(alignment: .leading, spacing: Self.stripColumnSpacing) {
@@ -763,7 +763,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private var waveformPane: some View {
-        if showAllWaveforms {
+        if waveformScope.showAllTracks {
             OverviewWaveformView(
                 lanes: session.waveformLanes,
                 playhead: session.playheadNormalized,
@@ -771,7 +771,7 @@ struct ContentView: View {
                 duration: formatTime(session.frameCount),
                 onSeek: { session.seekNormalized($0) },
                 onFocusLane: { focusChannel($0) },
-                onShowOne: { showAllWaveforms = false },
+                onShowOne: { waveformScope.showOne() },
                 locksToParent: session.capAllTracksWaveform
             )
         } else {
@@ -785,7 +785,7 @@ struct ContentView: View {
                 onSeek: { session.seekNormalized($0) },
                 onPaintMute: { session.paintMute(normalizedFrom: $0, to: $1) },
                 onClearMute: { session.clearMute(normalizedFrom: $0, to: $1) },
-                onShowAllTracks: { showAllWaveforms = true }
+                onShowAllTracks: { waveformScope.showAll() }
             )
             .id(session.sourceFolder?.path ?? "empty")
         }
@@ -1009,13 +1009,13 @@ struct ContentView: View {
 
     private func focusChannel(_ id: Int) {
         session.selectChannel(id)
-        showAllWaveforms = false
+        waveformScope.selectChannel()
         revealDSPOnSelect()
     }
 
     private func selectMaster() {
         session.selectChannel(ChannelStripState.masterID)
-        showAllWaveforms = false
+        waveformScope.selectChannel()
         revealDSPOnSelect()
     }
 

@@ -19,10 +19,8 @@ struct DeckDSPChrome: Equatable {
         hidden = false
     }
 
-    /// Selecting a strip or Master brings the panel back on that channel.
-    mutating func selectChannel() {
-        if allowHiding { hidden = false }
-    }
+    /// Selecting a strip or Master leaves the panel where Show DSP / Hide DSP put it.
+    mutating func selectChannel() {}
 }
 
 /// Lounge mixdown label. Header buttons are uppercase text; the style does not change case.
@@ -206,6 +204,17 @@ enum ChannelStripBayFloor {
     static var lounge: CGFloat { points(showsRemoveButton: false) }
     /// Same strip with the Lounge spacing. Standalone does not use this.
     static var loungeCompact: CGFloat { points(showsRemoveButton: false, compact: true) }
+}
+
+/// All Tracks versus the single waveform. Only the All Tracks button and the one-track button change it.
+struct DeckWaveformScope: Equatable {
+    var showAllTracks = false
+
+    mutating func showAll() { showAllTracks = true }
+    mutating func showOne() { showAllTracks = false }
+
+    /// Selecting a strip or Master leaves the waveform where the button put it.
+    mutating func selectChannel() {}
 }
 
 /// Waveform column heights. The Lounge cap keeps All Tracks from growing with the lane count.

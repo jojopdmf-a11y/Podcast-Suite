@@ -85,6 +85,8 @@ enum MixerMixFile {
         var dspOrder: [String]
         var muteSpans: [MuteSpan]?
         var inputChannel: Int?
+        /// R on the strip. Older mixes omit this, which means on.
+        var recordEnabled: Bool?
         /// Linked partner by speaker number (mono only). Older mixes omit this.
         var linkedPeerSpeakerNumber: Int?
         /// Older mixes omit this. Missing means off.
@@ -178,6 +180,7 @@ enum MixerMixFile {
             dspOrder: ch.dspOrder.map(\.rawValue),
             muteSpans: ch.muteSpans,
             inputChannel: ch.inputChannel,
+            recordEnabled: ch.isStereo ? nil : ch.recordEnabled,
             linkedPeerSpeakerNumber: peerSpeakerNumber,
             noiseReductionEnabled: ch.isStereo ? nil : ch.noiseReductionEnabled,
             noiseReductionPosition: ch.isStereo ? nil : ch.noiseReductionPosition
@@ -259,6 +262,7 @@ enum MixerMixFile {
         ch.muteSpans = snap.muteSpans ?? []
         ch.inputChannel = snap.inputChannel
         if ch.isStereo == false {
+            ch.recordEnabled = snap.recordEnabled ?? true
             ch.noiseReductionEnabled = snap.noiseReductionEnabled ?? false
             let position = snap.noiseReductionPosition ?? 0.5
             ch.noiseReductionPosition = min(1, max(0, position))

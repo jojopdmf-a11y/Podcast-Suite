@@ -4,6 +4,36 @@ import Foundation
 import os
 import RecordCore
 
+private struct StagedTakeFile {
+    var voiceIndex: Int
+    var file: URL
+    var merged: Bool
+}
+
+private struct RenderDelivery {
+    var shouldEmit = false
+    var shouldEmitHead = false
+    var ended = false
+    var emitLength = false
+    var sentPre: [Float]?
+    var sentPost: [Float]?
+    var sentAuto: [Float]?
+    var sentLeveler: [Float]?
+    var sentLevelerBoost: [Float]?
+    var sentDeess: [Float]?
+    var sentRTA: [Float]?
+    var emitL: Float = 0
+    var emitR: Float = 0
+    var emitCompInL: Float = 0
+    var emitCompInR: Float = 0
+    var emitCompOutL: Float = 0
+    var emitCompOutR: Float = 0
+    var emitCompGR: Float = 0
+    var emitHead: Int = 0
+    var newLength: Int = 0
+}
+
+
 final class MixerEngine: @unchecked Sendable {
     private let lock = UnfairLock()
     private var voiceBuffers: [[Float]] = []
@@ -68,8 +98,13 @@ final class MixerEngine: @unchecked Sendable {
     private var recording = false
     /// Live input tap for strip meters without writing takes (Record Standby).
     private var inputMetering = false
-    /// Voice index → hardware input channel (0-based). Empty = not recording that strip.
+    /// Voice index → hardware input channel (0-based). An assigned input still meters in Standby.
+    /// Recording uses this only where `recordEnabledFlags` is on.
     private var recordMap: [Int: Int] = [:]
+    /// Parallel to the voice strips. Missing entries stay on, matching older mixes.
+    private var recordEnabledFlags: [Bool] = []
+    /// Strips whose R was off when this take started. They keep their audio and get no new file.
+    private var takeRecordDisabled: Set<Int> = []
     private var inputDeviceUID: String?
     /// Private aggregate used when the chosen input has no outputs (built-in mic).
     /// Destroyed after the engine stops. 0 means none.
@@ -91,6 +126,10 @@ final class MixerEngine: @unchecked Sendable {
     private var livePeaks = RecordLivePeaks(count: 1)
     private var recordingFiles: [URL] = []
     private var renameRecording: [Int: URL] = [:]
+    /// Armed channels from the take that just stopped. Saving copies these files and does not rewrite the strip.
+    private var stagedTakeFiles: [StagedTakeFile] = []
+    /// How many times a take has been saved on this mixer. A save with no staged take still writes whole strips once.
+    private var workingTakesSaved = 0
     private(set) var recordDropoutCount: Int = 0
     /// Disk-write failures during the last take (disk full / I/O error).
     private(set) var recordWriteFailures: Int = 0
@@ -288,6 +327,7 @@ final class MixerEngine: @unchecked Sendable {
         voiceBuffers = []
         self.speakerNumbers = []
         self.stemNames = []
+        stagedTakeFiles = []
         voiceBuffers.reserveCapacity(voiceURLs.count)
 
         let totalSteps = max(1, voiceURLs.count + min(stereoURLs.count, StripperFolderLoader.maxStereo))
@@ -446,6 +486,11 @@ final class MixerEngine: @unchecked Sendable {
         masterComp.reset()
         voiceMuteSpans = Array(repeating: [], count: n)
         resetNoiseReductionLocked(count: n)
+        stagedTakeFiles = []
+        workingTakesSaved = 0
+        renameRecording = [:]
+        recordEnabledFlags = []
+        takeRecordDisabled = []
         lock.unlock()
         rebuildWaveformCache()
     }
@@ -625,6 +670,9 @@ final class MixerEngine: @unchecked Sendable {
             nextMap[voiceIndex > index ? voiceIndex - 1 : voiceIndex] = hwCh
         }
         recordMap = nextMap
+        if recordEnabledFlags.indices.contains(index) {
+            recordEnabledFlags.remove(at: index)
+        }
         autoBalancer.resize(to: voiceCount)
         autoBalancer.reset()
         meterPre = Array(repeating: 0, count: meterSlotCount)
@@ -810,6 +858,7 @@ final class MixerEngine: @unchecked Sendable {
         }
         stemNames = voices.map(\.bounceStemBaseName)
         voiceMuteSpans = voices.map(\.muteSpans)
+        recordEnabledFlags = voices.map(\.recordEnabled)
         recordMap = [:]
         for (index, voice) in voices.enumerated() {
             if let ch = voice.inputChannel {
@@ -821,6 +870,326 @@ final class MixerEngine: @unchecked Sendable {
             armedFlags = Array(repeating: false, count: voiceCount)
             for index in recordMap.keys where index >= 0 && index < armedFlags.count {
                 armedFlags[index] = true
+            }
+        }
+    }
+
+    /// One output block. The caller holds `lock`. Standby (`inputMetering` without recording)
+    /// writes silence and does not move the playhead. Playback and record still render tracks.
+    private func renderWhileLocked(
+        frames n: Int,
+        left lPtr: UnsafeMutablePointer<Float>,
+        right rPtr: UnsafeMutablePointer<Float>
+    ) -> RenderDelivery {
+        var head = self.playhead
+        let slots = max(1, self.meterSlotCount)
+        let preN = min(slots, self.scratchPre.count, self.scratchPost.count)
+        for i in 0..<preN {
+            self.scratchPre[i] = 0
+            self.scratchPost[i] = 0
+        }
+        var mL: Float = 0
+        var mR: Float = 0
+        let punch = Int(self.recordPunchStartAtomic.load())
+        let committed = Int(self.recordFramesCommitted.load())
+        var total = self.frameCount
+        let liveRecord = self.recording
+        if liveRecord {
+            let extended = punch + committed
+            if extended > total { total = extended }
+        }
+
+        // Buffer headers only. Armed takes are on disk, so this does not copy samples.
+        let voices = self.voiceBuffers
+        let stereos = self.stereoBuffers
+        let stereoChs = self.stereoChannelCounts
+        let master = self.masterGain
+        let voiceN = self.voiceCount
+        let fadeFrames = MuteSpanStore.fadeFrames(sampleRate: self.sampleRate)
+        let meterFromInput = self.inputMetering || self.recording
+        let anySolo = self.processors.contains(where: \.solo) || self.stereoProcessors.contains(where: \.solo)
+        // Standby meters the inputs and holds the transport. Tracks stay silent.
+        let standby = self.inputMetering && !self.recording
+
+        for i in 0..<n {
+            var mixL: Float = 0
+            var mixR: Float = 0
+            if standby {
+                lPtr[i] = 0
+                rPtr[i] = 0
+                continue
+            }
+            if head < total {
+                let fxN = min(voiceN, self.scratchFX.count, self.scratchLevels.count, self.scratchMuted.count)
+                for c in 0..<fxN {
+                    self.scratchFX[c] = 0
+                    self.scratchLevels[c] = 0
+                    self.scratchMuted[c] = false
+                }
+                for c in 0..<voiceN {
+                    var sample = self.blendedVoiceSample(index: c, head: head, voices: voices)
+                    let armedSilent = liveRecord && c < self.armedFlags.count && self.armedFlags[c]
+                    if armedSilent {
+                        // Armed strips are written from the input tap and stay silent in the mix.
+                        sample = 0
+                    } else {
+                        let spans = c < self.voiceMuteSpans.count ? self.voiceMuteSpans[c] : []
+                        sample *= MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fadeFrames)
+                    }
+                    if self.processors.indices.contains(c), c < fxN {
+                        self.scratchMuted[c] = self.processors[c].mute || (anySolo && !self.processors[c].solo)
+                        if armedSilent {
+                            self.scratchFX[c] = 0
+                            self.scratchLevels[c] = 0
+                            self.processors[c].deessListenTap = 0
+                        } else {
+                            let gained = self.processors[c].inputGained(sample)
+                            let fx = self.processors[c].processEffects(gained)
+                            self.scratchFX[c] = fx
+                            self.scratchLevels[c] = abs(fx)
+                        }
+                    }
+                }
+                if voiceN > 0 {
+                    Self.mixAuto(
+                        balancer: &self.autoBalancer,
+                        levels: &self.scratchLevels,
+                        muted: &self.scratchMuted,
+                        gains: &self.scratchAutoGains,
+                        voiceN: voiceN,
+                        sampleRate: self.sampleRate
+                    )
+                }
+                for c in 0..<voiceN {
+                    var sample = self.blendedVoiceSample(index: c, head: head, voices: voices)
+                    if liveRecord, c < self.armedFlags.count, self.armedFlags[c] {
+                        sample = 0
+                    } else {
+                        let spans = c < self.voiceMuteSpans.count ? self.voiceMuteSpans[c] : []
+                        sample *= MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fadeFrames)
+                    }
+                    if self.processors.indices.contains(c) {
+                        let g = c < self.scratchAutoGains.count ? self.scratchAutoGains[c] : 1
+                        let gained = self.processors[c].inputGained(sample)
+                        var preC: Float = c < self.scratchPre.count ? self.scratchPre[c] : 0
+                        var postC: Float = c < self.scratchPost.count ? self.scratchPost[c] : 0
+                        let fx = c < self.scratchFX.count ? self.scratchFX[c] : 0
+                        // LISTEN replaces this channel's monitor output only. Auto-mix still
+                        // sees `fx` above. Bounce never reads this tap.
+                        let audible = self.processors[c].deessListen ? self.processors[c].deessListenTap : fx
+                        let (l, r) = self.processors[c].finishMono(
+                            audible,
+                            autoMixGain: g,
+                            inputPeak: gained,
+                            prePeak: &preC,
+                            postPeak: &postC
+                        )
+                        if c < self.scratchPre.count { self.scratchPre[c] = preC }
+                        if c < self.scratchPost.count { self.scratchPost[c] = postC }
+                        if !anySolo || self.processors[c].solo {
+                            mixL += l
+                            mixR += r
+                        }
+                        if !self.rtaIsMusic, !self.rtaIsMaster, c == self.rtaVoiceIndex {
+                            let shown = self.processors[c].deessListen ? self.processors[c].deessListenTap : fx
+                            self.rta.push(shown * g)
+                        }
+                    }
+                }
+                for s in stereos.indices {
+                    let ch = max(1, stereoChs.indices.contains(s) ? stereoChs[s] : 2)
+                    let buf = stereos[s]
+                    let spans = s < self.stereoMuteSpans.count ? self.stereoMuteSpans[s] : []
+                    let gain = MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fadeFrames)
+                    let ml: Float
+                    let mr: Float
+                    if ch >= 2, head * ch + 1 < buf.count {
+                        ml = buf[head * ch] * gain
+                        mr = buf[head * ch + 1] * gain
+                    } else if head < buf.count {
+                        ml = buf[head] * gain
+                        mr = buf[head] * gain
+                    } else {
+                        ml = 0
+                        mr = 0
+                    }
+                    let meterIdx = voiceN + s
+                    var preS = meterIdx < self.scratchPre.count ? self.scratchPre[meterIdx] : Float(0)
+                    var postS = meterIdx < self.scratchPost.count ? self.scratchPost[meterIdx] : Float(0)
+                    if self.stereoProcessors.indices.contains(s) {
+                        let (ol, orr) = self.stereoProcessors[s].processStereo(ml, mr, prePeak: &preS, postPeak: &postS)
+                        if !anySolo || self.stereoProcessors[s].solo {
+                            mixL += ol
+                            mixR += orr
+                        }
+                        if meterIdx < self.scratchPre.count { self.scratchPre[meterIdx] = preS }
+                        if meterIdx < self.scratchPost.count { self.scratchPost[meterIdx] = postS }
+                        if self.rtaIsMusic, !self.rtaIsMaster, s == self.rtaVoiceIndex {
+                            self.rta.push(0.5 * (ol + orr))
+                        }
+                    }
+                }
+                self.advanceNoiseReductionFadeLocked()
+                head += 1
+            }
+            // Master bus compressor → output fader
+            let (cL, cR) = self.masterComp.process(left: mixL, right: mixR, sampleRate: self.sampleRate)
+            mixL = cL * master
+            mixR = cR * master
+            if self.rtaIsMaster {
+                self.rta.push(0.5 * (mixL + mixR))
+            }
+            mixL = tanhf(mixL)
+            mixR = tanhf(mixR)
+            lPtr[i] = mixL
+            rPtr[i] = mixR
+            mL = max(mL, abs(mixL))
+            mR = max(mR, abs(mixR))
+        }
+
+        // Clip lamp: scratchPre is the buffer peak of samples after input gain and before DSP
+        // (mono `finishMono` inputPeak, stereo `processStereo` pre-EQ). Does not touch the samples.
+        let clipSlots = min(preN, self.inputClipTime.count)
+        var clipTicks: UInt64 = 0
+        for i in 0..<clipSlots where self.scratchPre[i] >= 1 {
+            if clipTicks == 0 { clipTicks = mach_absolute_time() }
+            self.inputClipTime[i].store(clipTicks)
+        }
+
+        self.playhead = head
+        let gainN = min(voiceN, self.scratchAutoGains.count, self.lastAutoGainDb.count)
+        for c in 0..<gainN {
+            self.lastAutoGainDb[c] = 20 * log10(max(self.scratchAutoGains[c], 1e-6))
+        }
+        let grN = min(voiceN, self.processors.count)
+        for c in 0..<grN {
+            if c < self.lastLevelerGRDb.count {
+                self.lastLevelerGRDb[c] = self.processors[c].levelerMeterGRDb
+            }
+            if c < self.lastLevelerBoostDb.count {
+                self.lastLevelerBoostDb[c] = self.processors[c].levelerMeterBoostDb
+            }
+            if c < self.lastDeessGRDb.count {
+                self.lastDeessGRDb[c] = self.processors[c].deessMeterGRDb
+            }
+        }
+        let meterN = min(slots, self.meterPre.count, self.meterPost.count, self.scratchPre.count, self.scratchPost.count)
+        for i in 0..<meterN {
+            self.meterPre[i] = max(self.meterPre[i] * 0.6, self.scratchPre[i])
+            self.meterPost[i] = max(self.meterPost[i] * 0.6, self.scratchPost[i])
+        }
+        if meterFromInput {
+            let armedN = min(slots, self.armedFlags.count)
+            for voiceIndex in 0..<armedN where self.armedFlags[voiceIndex] {
+                let peak = self.livePeaks.load(index: voiceIndex)
+                if voiceIndex < self.meterPre.count {
+                    self.meterPre[voiceIndex] = max(self.meterPre[voiceIndex], peak)
+                }
+                if voiceIndex < self.meterPost.count {
+                    self.meterPost[voiceIndex] = max(self.meterPost[voiceIndex], peak)
+                }
+            }
+        }
+        self.meterMasterL = max(self.meterMasterL * 0.6, mL)
+        self.meterMasterR = max(self.meterMasterR * 0.6, mR)
+        self.meterCounter += n
+        self.playheadEmitCounter += n
+        let shouldEmit = self.meterCounter >= Int(self.sampleRate / 20)
+        let shouldEmitHead = self.playheadEmitCounter >= Int(self.sampleRate / 30)
+        let emitL = self.meterMasterL
+        let emitR = self.meterMasterR
+        let emitCompInL = self.masterComp.meterInL
+        let emitCompInR = self.masterComp.meterInR
+        let emitCompOutL = self.masterComp.meterOutL
+        let emitCompOutR = self.masterComp.meterOutR
+        let emitCompGR = self.masterComp.meterGRDb
+        var sentPre: [Float]?
+        var sentPost: [Float]?
+        var sentAuto: [Float]?
+        var sentLeveler: [Float]?
+        var sentLevelerBoost: [Float]?
+        var sentDeess: [Float]?
+        var sentRTA: [Float]?
+        if shouldEmit {
+            self.lastRTABins = self.rta.computeBins(sampleRate: self.sampleRate)
+            sentPre = self.meterPre
+            sentPost = self.meterPost
+            sentAuto = self.lastAutoGainDb
+            sentLeveler = self.lastLevelerGRDb
+            sentLevelerBoost = self.lastLevelerBoostDb
+            sentDeess = self.lastDeessGRDb
+            sentRTA = self.lastRTABins
+            self.meterCounter = 0
+            for i in 0..<min(slots, self.meterPre.count) { self.meterPre[i] = 0 }
+            for i in 0..<min(slots, self.meterPost.count) { self.meterPost[i] = 0 }
+            self.meterMasterL = 0
+            self.meterMasterR = 0
+            if meterFromInput {
+                self.livePeaks.decayAll(by: 0.6)
+            }
+        }
+        let emitHead = head
+        if shouldEmitHead {
+            self.playheadEmitCounter = 0
+        }
+        let holdOpen = self.recording || self.inputMetering
+        let ended = !holdOpen && self.frameCount > 0 && head >= total
+        let emitLength = self.recording && (self.lengthEmitCounter >= Int(self.sampleRate / 4))
+        if emitLength { self.lengthEmitCounter = 0 }
+        let lengthCommitted = Int(self.recordFramesCommitted.load())
+        let newLength = self.recording ? max(self.frameCount, punch + lengthCommitted) : self.frameCount
+        if self.recording {
+            self.lengthEmitCounter += n
+        }
+        return RenderDelivery(
+            shouldEmit: shouldEmit,
+            shouldEmitHead: shouldEmitHead,
+            ended: ended,
+            emitLength: emitLength,
+            sentPre: sentPre,
+            sentPost: sentPost,
+            sentAuto: sentAuto,
+            sentLeveler: sentLeveler,
+            sentLevelerBoost: sentLevelerBoost,
+            sentDeess: sentDeess,
+            sentRTA: sentRTA,
+            emitL: emitL,
+            emitR: emitR,
+            emitCompInL: emitCompInL,
+            emitCompInR: emitCompInR,
+            emitCompOutL: emitCompOutL,
+            emitCompOutR: emitCompOutR,
+            emitCompGR: emitCompGR,
+            emitHead: emitHead,
+            newLength: newLength
+        )
+    }
+
+    private func publishRender(_ delivery: RenderDelivery) {
+        if delivery.shouldEmit,
+           let sentPre = delivery.sentPre,
+           let sentPost = delivery.sentPost,
+           let sentAuto = delivery.sentAuto,
+           let sentRTA = delivery.sentRTA,
+           let sentLeveler = delivery.sentLeveler,
+           let sentLevelerBoost = delivery.sentLevelerBoost,
+           let sentDeess = delivery.sentDeess {
+            onMeters?(
+                sentPre, sentPost, delivery.emitL, delivery.emitR, sentAuto, sentRTA,
+                sentLeveler, sentLevelerBoost, sentDeess,
+                delivery.emitCompInL, delivery.emitCompInR, delivery.emitCompOutL, delivery.emitCompOutR, delivery.emitCompGR
+            )
+        }
+        if delivery.shouldEmitHead {
+            onPlayhead?(delivery.emitHead)
+        }
+        if delivery.emitLength {
+            onSessionLength?(delivery.newLength)
+        }
+        if delivery.ended {
+            DispatchQueue.main.async {
+                self.stop()
+                self.onPlaybackEnded?()
             }
         }
     }
@@ -844,6 +1213,14 @@ final class MixerEngine: @unchecked Sendable {
         if wantsInput, recordMap.isEmpty {
             lock.unlock()
             throw MixerError.engine("Pick an input on a speaker strip (IN 1, IN 2…) before Record.")
+        }
+        if recording {
+            let armed = recordMap.keys.contains { isRecordEnabled($0) }
+            if armed == false {
+                lock.unlock()
+                throw MixerError.engine(ChannelStripState.recordEnableOffStatus)
+            }
+            takeRecordDisabled = Set(recordMap.keys.filter { isRecordEnabled($0) == false })
         }
         self.recording = recording
         self.inputMetering = inputMetering || recording
@@ -922,279 +1299,9 @@ final class MixerEngine: @unchecked Sendable {
                 }
                 return noErr
             }
-            var head = self.playhead
-            let slots = max(1, self.meterSlotCount)
-            let preN = min(slots, self.scratchPre.count, self.scratchPost.count)
-            for i in 0..<preN {
-                self.scratchPre[i] = 0
-                self.scratchPost[i] = 0
-            }
-            var mL: Float = 0
-            var mR: Float = 0
-            let punch = Int(self.recordPunchStartAtomic.load())
-            let committed = Int(self.recordFramesCommitted.load())
-            var total = self.frameCount
-            let liveRecord = self.recording
-            if liveRecord {
-                let extended = punch + committed
-                if extended > total { total = extended }
-            }
-
-            // Buffer headers only. Armed takes are on disk, so this does not copy samples.
-            let voices = self.voiceBuffers
-            let stereos = self.stereoBuffers
-            let stereoChs = self.stereoChannelCounts
-            let master = self.masterGain
-            let voiceN = self.voiceCount
-            let fadeFrames = MuteSpanStore.fadeFrames(sampleRate: self.sampleRate)
-            let meterFromInput = self.inputMetering || self.recording
-            let anySolo = self.processors.contains(where: \.solo) || self.stereoProcessors.contains(where: \.solo)
-
-            for i in 0..<n {
-                var mixL: Float = 0
-                var mixR: Float = 0
-                if head < total {
-                    let fxN = min(voiceN, self.scratchFX.count, self.scratchLevels.count, self.scratchMuted.count)
-                    for c in 0..<fxN {
-                        self.scratchFX[c] = 0
-                        self.scratchLevels[c] = 0
-                        self.scratchMuted[c] = false
-                    }
-                    for c in 0..<voiceN {
-                        var sample = self.blendedVoiceSample(index: c, head: head, voices: voices)
-                        let armedSilent = liveRecord && c < self.armedFlags.count && self.armedFlags[c]
-                        if armedSilent {
-                            // Armed strips are written from the input tap and stay silent in the mix.
-                            sample = 0
-                        } else {
-                            let spans = c < self.voiceMuteSpans.count ? self.voiceMuteSpans[c] : []
-                            sample *= MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fadeFrames)
-                        }
-                        if self.processors.indices.contains(c), c < fxN {
-                            self.scratchMuted[c] = self.processors[c].mute || (anySolo && !self.processors[c].solo)
-                            if armedSilent {
-                                self.scratchFX[c] = 0
-                                self.scratchLevels[c] = 0
-                                self.processors[c].deessListenTap = 0
-                            } else {
-                                let gained = self.processors[c].inputGained(sample)
-                                let fx = self.processors[c].processEffects(gained)
-                                self.scratchFX[c] = fx
-                                self.scratchLevels[c] = abs(fx)
-                            }
-                        }
-                    }
-                    if voiceN > 0 {
-                        Self.mixAuto(
-                            balancer: &self.autoBalancer,
-                            levels: &self.scratchLevels,
-                            muted: &self.scratchMuted,
-                            gains: &self.scratchAutoGains,
-                            voiceN: voiceN,
-                            sampleRate: self.sampleRate
-                        )
-                    }
-                    for c in 0..<voiceN {
-                        var sample = self.blendedVoiceSample(index: c, head: head, voices: voices)
-                        if liveRecord, c < self.armedFlags.count, self.armedFlags[c] {
-                            sample = 0
-                        } else {
-                            let spans = c < self.voiceMuteSpans.count ? self.voiceMuteSpans[c] : []
-                            sample *= MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fadeFrames)
-                        }
-                        if self.processors.indices.contains(c) {
-                            let g = c < self.scratchAutoGains.count ? self.scratchAutoGains[c] : 1
-                            let gained = self.processors[c].inputGained(sample)
-                            var preC: Float = c < self.scratchPre.count ? self.scratchPre[c] : 0
-                            var postC: Float = c < self.scratchPost.count ? self.scratchPost[c] : 0
-                            let fx = c < self.scratchFX.count ? self.scratchFX[c] : 0
-                            // LISTEN replaces this channel's monitor output only. Auto-mix still
-                            // sees `fx` above. Bounce never reads this tap.
-                            let audible = self.processors[c].deessListen ? self.processors[c].deessListenTap : fx
-                            let (l, r) = self.processors[c].finishMono(
-                                audible,
-                                autoMixGain: g,
-                                inputPeak: gained,
-                                prePeak: &preC,
-                                postPeak: &postC
-                            )
-                            if c < self.scratchPre.count { self.scratchPre[c] = preC }
-                            if c < self.scratchPost.count { self.scratchPost[c] = postC }
-                            if !anySolo || self.processors[c].solo {
-                                mixL += l
-                                mixR += r
-                            }
-                            if !self.rtaIsMusic, !self.rtaIsMaster, c == self.rtaVoiceIndex {
-                                let shown = self.processors[c].deessListen ? self.processors[c].deessListenTap : fx
-                                self.rta.push(shown * g)
-                            }
-                        }
-                    }
-                    for s in stereos.indices {
-                        let ch = max(1, stereoChs.indices.contains(s) ? stereoChs[s] : 2)
-                        let buf = stereos[s]
-                        let spans = s < self.stereoMuteSpans.count ? self.stereoMuteSpans[s] : []
-                        let gain = MuteSpanStore.gain(at: head, spans: spans, fadeFrames: fadeFrames)
-                        let ml: Float
-                        let mr: Float
-                        if ch >= 2, head * ch + 1 < buf.count {
-                            ml = buf[head * ch] * gain
-                            mr = buf[head * ch + 1] * gain
-                        } else if head < buf.count {
-                            ml = buf[head] * gain
-                            mr = buf[head] * gain
-                        } else {
-                            ml = 0
-                            mr = 0
-                        }
-                        let meterIdx = voiceN + s
-                        var preS = meterIdx < self.scratchPre.count ? self.scratchPre[meterIdx] : Float(0)
-                        var postS = meterIdx < self.scratchPost.count ? self.scratchPost[meterIdx] : Float(0)
-                        if self.stereoProcessors.indices.contains(s) {
-                            let (ol, orr) = self.stereoProcessors[s].processStereo(ml, mr, prePeak: &preS, postPeak: &postS)
-                            if !anySolo || self.stereoProcessors[s].solo {
-                                mixL += ol
-                                mixR += orr
-                            }
-                            if meterIdx < self.scratchPre.count { self.scratchPre[meterIdx] = preS }
-                            if meterIdx < self.scratchPost.count { self.scratchPost[meterIdx] = postS }
-                            if self.rtaIsMusic, !self.rtaIsMaster, s == self.rtaVoiceIndex {
-                                self.rta.push(0.5 * (ol + orr))
-                            }
-                        }
-                    }
-                    self.advanceNoiseReductionFadeLocked()
-                    head += 1
-                }
-                // Master bus compressor → output fader
-                let (cL, cR) = self.masterComp.process(left: mixL, right: mixR, sampleRate: self.sampleRate)
-                mixL = cL * master
-                mixR = cR * master
-                if self.rtaIsMaster {
-                    self.rta.push(0.5 * (mixL + mixR))
-                }
-                mixL = tanhf(mixL)
-                mixR = tanhf(mixR)
-                lPtr[i] = mixL
-                rPtr[i] = mixR
-                mL = max(mL, abs(mixL))
-                mR = max(mR, abs(mixR))
-            }
-
-            // Clip lamp: scratchPre is the buffer peak of samples after input gain and before DSP
-            // (mono `finishMono` inputPeak, stereo `processStereo` pre-EQ). Does not touch the samples.
-            let clipSlots = min(preN, self.inputClipTime.count)
-            var clipTicks: UInt64 = 0
-            for i in 0..<clipSlots where self.scratchPre[i] >= 1 {
-                if clipTicks == 0 { clipTicks = mach_absolute_time() }
-                self.inputClipTime[i].store(clipTicks)
-            }
-
-            self.playhead = head
-            let gainN = min(voiceN, self.scratchAutoGains.count, self.lastAutoGainDb.count)
-            for c in 0..<gainN {
-                self.lastAutoGainDb[c] = 20 * log10(max(self.scratchAutoGains[c], 1e-6))
-            }
-            let grN = min(voiceN, self.processors.count)
-            for c in 0..<grN {
-                if c < self.lastLevelerGRDb.count {
-                    self.lastLevelerGRDb[c] = self.processors[c].levelerMeterGRDb
-                }
-                if c < self.lastLevelerBoostDb.count {
-                    self.lastLevelerBoostDb[c] = self.processors[c].levelerMeterBoostDb
-                }
-                if c < self.lastDeessGRDb.count {
-                    self.lastDeessGRDb[c] = self.processors[c].deessMeterGRDb
-                }
-            }
-            let meterN = min(slots, self.meterPre.count, self.meterPost.count, self.scratchPre.count, self.scratchPost.count)
-            for i in 0..<meterN {
-                self.meterPre[i] = max(self.meterPre[i] * 0.6, self.scratchPre[i])
-                self.meterPost[i] = max(self.meterPost[i] * 0.6, self.scratchPost[i])
-            }
-            if meterFromInput {
-                let armedN = min(slots, self.armedFlags.count)
-                for voiceIndex in 0..<armedN where self.armedFlags[voiceIndex] {
-                    let peak = self.livePeaks.load(index: voiceIndex)
-                    if voiceIndex < self.meterPre.count {
-                        self.meterPre[voiceIndex] = max(self.meterPre[voiceIndex], peak)
-                    }
-                    if voiceIndex < self.meterPost.count {
-                        self.meterPost[voiceIndex] = max(self.meterPost[voiceIndex], peak)
-                    }
-                }
-            }
-            self.meterMasterL = max(self.meterMasterL * 0.6, mL)
-            self.meterMasterR = max(self.meterMasterR * 0.6, mR)
-            self.meterCounter += n
-            self.playheadEmitCounter += n
-            let shouldEmit = self.meterCounter >= Int(self.sampleRate / 20)
-            let shouldEmitHead = self.playheadEmitCounter >= Int(self.sampleRate / 30)
-            let emitL = self.meterMasterL
-            let emitR = self.meterMasterR
-            let emitCompInL = self.masterComp.meterInL
-            let emitCompInR = self.masterComp.meterInR
-            let emitCompOutL = self.masterComp.meterOutL
-            let emitCompOutR = self.masterComp.meterOutR
-            let emitCompGR = self.masterComp.meterGRDb
-            var sentPre: [Float]?
-            var sentPost: [Float]?
-            var sentAuto: [Float]?
-            var sentLeveler: [Float]?
-            var sentLevelerBoost: [Float]?
-            var sentDeess: [Float]?
-            var sentRTA: [Float]?
-            if shouldEmit {
-                self.lastRTABins = self.rta.computeBins(sampleRate: self.sampleRate)
-                sentPre = self.meterPre
-                sentPost = self.meterPost
-                sentAuto = self.lastAutoGainDb
-                sentLeveler = self.lastLevelerGRDb
-                sentLevelerBoost = self.lastLevelerBoostDb
-                sentDeess = self.lastDeessGRDb
-                sentRTA = self.lastRTABins
-                self.meterCounter = 0
-                for i in 0..<min(slots, self.meterPre.count) { self.meterPre[i] = 0 }
-                for i in 0..<min(slots, self.meterPost.count) { self.meterPost[i] = 0 }
-                self.meterMasterL = 0
-                self.meterMasterR = 0
-                if meterFromInput {
-                    self.livePeaks.decayAll(by: 0.6)
-                }
-            }
-            let emitHead = head
-            if shouldEmitHead {
-                self.playheadEmitCounter = 0
-            }
-            let holdOpen = self.recording || self.inputMetering
-            let ended = !holdOpen && self.frameCount > 0 && head >= total
-            let emitLength = self.recording && (self.lengthEmitCounter >= Int(self.sampleRate / 4))
-            if emitLength { self.lengthEmitCounter = 0 }
-            let lengthCommitted = Int(self.recordFramesCommitted.load())
-            let newLength = self.recording ? max(self.frameCount, punch + lengthCommitted) : self.frameCount
-            if self.recording {
-                self.lengthEmitCounter += n
-            }
+            let delivery = self.renderWhileLocked(frames: n, left: lPtr, right: rPtr)
             self.lock.unlock()
-
-            if shouldEmit, let sentPre, let sentPost, let sentAuto, let sentRTA, let sentLeveler, let sentLevelerBoost, let sentDeess {
-                self.onMeters?(
-                    sentPre, sentPost, emitL, emitR, sentAuto, sentRTA, sentLeveler, sentLevelerBoost, sentDeess,
-                    emitCompInL, emitCompInR, emitCompOutL, emitCompOutR, emitCompGR
-                )
-            }
-            if shouldEmitHead {
-                self.onPlayhead?(emitHead)
-            }
-            if emitLength {
-                self.onSessionLength?(newLength)
-            }
-            if ended {
-                DispatchQueue.main.async {
-                    self.stop()
-                    self.onPlaybackEnded?()
-                }
-            }
+            self.publishRender(delivery)
             return noErr
         }
 
@@ -1304,6 +1411,17 @@ final class MixerEngine: @unchecked Sendable {
                 for item in failed { renameRecording[item.voiceIndex] = nil }
                 recordKeptFiles = failed.map(\.file)
             }
+            let failedIDs = Set(failed.map(\.voiceIndex))
+            let staged = session.armed.map { item in
+                StagedTakeFile(
+                    voiceIndex: item.voiceIndex,
+                    file: session.folder.appendingPathComponent(item.file),
+                    merged: failedIDs.contains(item.voiceIndex) == false
+                )
+            }
+            lock.lock()
+            stagedTakeFiles = staged
+            lock.unlock()
         }
         recordSession = nil
         waveformLock.lock()
@@ -1549,39 +1667,73 @@ final class MixerEngine: @unchecked Sendable {
         return BounceResult(folder: folder, fileCount: fileCount)
     }
 
-    /// Writes each non-empty speaker buffer as `Speaker_N.wav` so the folder can be dropped later.
-    /// A take that started on an empty strip at frame 0 is renamed from `Speaker_N.recording.wav`.
-    func writeWorkingTakes(to folder: URL) throws -> [Int: URL] {
+    /// Writes the take that just stopped.
+    /// A channel that recorded gets a new file containing only that take, from punch-in to stop.
+    /// That is true for a later take in the same session and for a take recorded after the project
+    /// is opened again (the save counter starts over, but the staged take file is still only the new audio).
+    /// The first save of a strip that has no staged take still writes that strip's buffer, which is the
+    /// whole take on an empty strip. A punch at frame 0 on an empty strip can be renamed from
+    /// `Speaker_N.recording.wav`. A strip with R off keeps the audio already on its track and gets no new file.
+    /// `channelNames` are the strip labels at Stop. Blank and default speaker labels stay `Speaker_N`.
+    func writeWorkingTakes(to folder: URL, channelNames: [String] = []) throws -> [Int: URL] {
         lock.lock()
         let sr = sampleRate
         let voices = voiceBuffers
         let nums = speakerNumbers
         let renames = renameRecording
+        let staged = stagedTakeFiles
+        let later = workingTakesSaved > 0
+        let disabled = takeRecordDisabled
         lock.unlock()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var used = WorkingTakeSave.occupiedBases(in: folder)
         var written: [Int: URL] = [:]
-        for (i, buf) in voices.enumerated() {
-            let num = nums.indices.contains(i) ? nums[i] : (i + 1)
-            let url = folder.appendingPathComponent("Speaker_\(num).wav")
-            if let src = renames[i], FileManager.default.fileExists(atPath: src.path) {
-                do {
-                    if FileManager.default.fileExists(atPath: url.path) {
-                        try FileManager.default.removeItem(at: url)
-                    }
-                    try FileManager.default.moveItem(at: src, to: url)
-                    written[i] = url
-                    continue
-                } catch {
-                    // Fall through and write the in-memory buffer.
-                }
-            }
-            guard !buf.isEmpty else { continue }
-            try WAVIO.write(
-                url: url,
-                buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
-            )
-            written[i] = url
+        let stagedTake = staged.contains { item in
+            item.merged && disabled.contains(item.voiceIndex) == false
         }
+        if later || stagedTake {
+            for item in staged where item.merged && disabled.contains(item.voiceIndex) == false {
+                guard FileManager.default.fileExists(atPath: item.file.path) else { continue }
+                let num = nums.indices.contains(item.voiceIndex) ? nums[item.voiceIndex] : (item.voiceIndex + 1)
+                let raw = channelNames.indices.contains(item.voiceIndex) ? channelNames[item.voiceIndex] : ""
+                let base = WorkingTakeSave.baseName(channelName: raw, speakerNumber: num)
+                let unique = WorkingTakeSave.allocate(base, used: &used)
+                let url = folder.appendingPathComponent("\(unique).wav")
+                try FileManager.default.copyItem(at: item.file, to: url)
+                written[item.voiceIndex] = url
+            }
+        } else {
+            for (i, buf) in voices.enumerated() {
+                if disabled.contains(i) { continue }
+                let num = nums.indices.contains(i) ? nums[i] : (i + 1)
+                let raw = channelNames.indices.contains(i) ? channelNames[i] : ""
+                let base = WorkingTakeSave.baseName(channelName: raw, speakerNumber: num)
+                let src = renames[i]
+                let canRename = src.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+                if buf.isEmpty && canRename == false { continue }
+                let unique = WorkingTakeSave.allocate(base, used: &used)
+                let url = folder.appendingPathComponent("\(unique).wav")
+                if canRename, let src {
+                    do {
+                        try FileManager.default.moveItem(at: src, to: url)
+                        written[i] = url
+                        continue
+                    } catch {
+                        // Fall through and write the in-memory buffer.
+                    }
+                }
+                guard !buf.isEmpty else { continue }
+                try WAVIO.write(
+                    url: url,
+                    buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
+                )
+                written[i] = url
+            }
+        }
+        lock.lock()
+        workingTakesSaved += 1
+        stagedTakeFiles = []
+        lock.unlock()
         return written
     }
 
@@ -1665,10 +1817,15 @@ final class MixerEngine: @unchecked Sendable {
         return session
     }
 
+    private func isRecordEnabled(_ index: Int) -> Bool {
+        guard recordEnabledFlags.indices.contains(index) else { return true }
+        return recordEnabledFlags[index]
+    }
+
     private func armedList(punch: Int) -> [RecordArmedChannel] {
         var list: [RecordArmedChannel] = []
         for index in recordMap.keys.sorted() {
-            guard let hw = recordMap[index] else { continue }
+            guard let hw = recordMap[index], isRecordEnabled(index) else { continue }
             let num = speakerNumbers.indices.contains(index) ? speakerNumbers[index] : (index + 1)
             let empty = !voiceBuffers.indices.contains(index) || voiceBuffers[index].isEmpty
             list.append(RecordArmedChannel(
@@ -1828,8 +1985,13 @@ final class MixerEngine: @unchecked Sendable {
         }
         tapArmed.removeAll(keepingCapacity: true)
         for (index, hw) in recordMap where index >= 0 && index < armedFlags.count {
-            armedFlags[index] = true
-            tapArmed.append((voice: index, hw: hw))
+            let enabled = isRecordEnabled(index)
+            // Standby meters every assigned input. A take arms only the strips with R on,
+            // so a strip that is off keeps playing the audio already on its track.
+            if recording == false || enabled {
+                armedFlags[index] = true
+                tapArmed.append((voice: index, hw: hw))
+            }
         }
         tapArmed.sort { $0.voice < $1.voice }
     }
@@ -2121,22 +2283,142 @@ final class MixerEngine: @unchecked Sendable {
     }
 
     private static func spliceTake(old: [Float], punch: Int, take: [Float]) -> [Float] {
-        let punch = max(0, punch)
-        var merged: [Float] = []
-        merged.reserveCapacity(max(old.count, punch + take.count))
-        let prefix = min(punch, old.count)
-        if prefix > 0 {
-            merged.append(contentsOf: old[..<prefix])
+        WorkingTakeSave.splice(old: old, punch: punch, take: take)
+    }
+
+    /// Test seam. Plants strip audio, the transport mode, and unity processors so a render block can run
+    /// without opening the audio device. Standby is `inputMetering` with recording off.
+    func prepareRenderForTest(
+        voices: [[Float]],
+        stereos: [[Float]] = [],
+        playhead: Int,
+        recording: Bool,
+        inputMetering: Bool
+    ) {
+        lock.lock()
+        voiceBuffers = voices
+        voiceCount = voices.count
+        speakerNumbers = voices.indices.map { $0 + 1 }
+        stereoBuffers = stereos
+        stereoChannelCounts = Array(repeating: 2, count: stereos.count)
+        let voiceFrames = voices.map(\.count).max() ?? 0
+        let stereoFrames = stereos.map { $0.count / 2 }.max() ?? 0
+        frameCount = max(voiceFrames, stereoFrames)
+        sampleRate = 48_000
+        self.playhead = max(0, min(playhead, frameCount))
+        self.recording = recording
+        self.inputMetering = inputMetering
+        processors = (0..<voiceCount).map { _ in
+            var processor = ChannelProcessor(isStereo: false, hasVoiceFX: true)
+            processor.dspBypass = true
+            processor.configure(sampleRate: sampleRate)
+            processor.reset()
+            return processor
         }
-        if punch > prefix {
-            merged.append(contentsOf: repeatElement(Float(0), count: punch - prefix))
+        stereoProcessors = stereos.indices.map { _ in
+            var processor = ChannelProcessor(isStereo: true, hasVoiceFX: false)
+            processor.dspBypass = true
+            processor.configure(sampleRate: sampleRate)
+            processor.reset()
+            return processor
         }
-        merged.append(contentsOf: take)
-        let resume = punch + take.count
-        if old.count > resume {
-            merged.append(contentsOf: old[resume...])
+        voiceMuteSpans = Array(repeating: [], count: voiceCount)
+        stereoMuteSpans = Array(repeating: [], count: stereos.count)
+        resetNoiseReductionLocked(count: voiceCount)
+        autoBalancer.resize(to: voiceCount)
+        autoBalancer.reset()
+        masterGain = 1
+        masterComp.bypass = true
+        masterComp.reset()
+        prepareRenderScratchLocked()
+        let slots = max(1, meterSlotCount)
+        meterPre = Array(repeating: 0, count: slots)
+        meterPost = Array(repeating: 0, count: slots)
+        livePeaks = RecordLivePeaks(count: max(voiceCount, 1))
+        armedFlags = Array(repeating: false, count: voiceCount)
+        lock.unlock()
+    }
+
+    /// Runs one output block on the same path Standby, Play, and Record use.
+    func renderForTest(frames: Int) -> (left: [Float], right: [Float], playhead: Int) {
+        let count = max(0, frames)
+        var left = [Float](repeating: -1, count: count)
+        var right = [Float](repeating: -1, count: count)
+        lock.lock()
+        left.withUnsafeMutableBufferPointer { leftBuf in
+            right.withUnsafeMutableBufferPointer { rightBuf in
+                guard let leftPtr = leftBuf.baseAddress, let rightPtr = rightBuf.baseAddress else { return }
+                _ = renderWhileLocked(frames: count, left: leftPtr, right: rightPtr)
+            }
         }
-        return merged
+        let head = playhead
+        lock.unlock()
+        return (left, right, head)
+    }
+
+    /// Assigns hardware inputs and applies the same arming Standby and Record use.
+    func setRecordRoutingForTest(inputs: [Int?], recordEnabled: [Bool]) {
+        lock.lock()
+        recordMap = [:]
+        for (index, input) in inputs.enumerated() {
+            if let input {
+                recordMap[index] = input
+            }
+        }
+        recordEnabledFlags = recordEnabled
+        applyArmedFlagsLocked()
+        lock.unlock()
+    }
+
+    func plantInputPeakForTest(voice: Int, peak: Float) {
+        lock.lock()
+        livePeaks.store(index: voice, peak: peak)
+        lock.unlock()
+    }
+
+    func preMeterForTest(voice: Int) -> Float {
+        lock.lock()
+        defer { lock.unlock() }
+        guard meterPre.indices.contains(voice) else { return 0 }
+        return meterPre[voice]
+    }
+
+    /// Test seam. Plants strip audio and the raw take files a stop would have staged.
+    func stageWorkingTakesForTest(
+        buffers: [[Float]],
+        speakerNumbers: [Int],
+        sampleRate: Double,
+        recordedFiles: [Int: URL],
+        priorSaves: Int,
+        recordDisabled: [Int] = []
+    ) {
+        lock.lock()
+        voiceBuffers = buffers
+        self.speakerNumbers = speakerNumbers
+        self.sampleRate = sampleRate
+        voiceCount = buffers.count
+        frameCount = buffers.map(\.count).max() ?? 0
+        workingTakesSaved = priorSaves
+        stagedTakeFiles = recordedFiles.map { index, url in
+            StagedTakeFile(voiceIndex: index, file: url, merged: true)
+        }.sorted { $0.voiceIndex < $1.voiceIndex }
+        renameRecording = [:]
+        takeRecordDisabled = Set(recordDisabled)
+        lock.unlock()
+    }
+
+    /// Voice indexes that would be written on the next take. Standby still meters the others.
+    func indicesThatWillRecordForTest() -> [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recordMap.keys.sorted().filter { recordMap[$0] != nil && isRecordEnabled($0) }
+    }
+
+    func voiceSamplesForTest(_ index: Int) -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard voiceBuffers.indices.contains(index) else { return [] }
+        return voiceBuffers[index]
     }
 
     @discardableResult
