@@ -38,6 +38,23 @@ import Testing
     #expect(hosted.gapFromLastPlayToRename < 120)
 }
 
+@Test @MainActor func valetColumnHeaderStaysSingleLineWhenTheListScrolls() throws {
+    let hosted = try hostedValetSidebar(fileCount: 14, height: 560, workspace: .fixer)
+    defer { hosted.close() }
+    #expect(hosted.playCount == 14)
+    #expect(hosted.scrolls)
+    #expect(hosted.scrollHeight > 20)
+    #expect(hosted.columnHeaderHeight > 1)
+    #expect(hosted.columnHeaderHeight <= 24)
+    #expect(hosted.gapFromColumnHeaderToFirstPlay > 0)
+    #expect(hosted.gapFromColumnHeaderToFirstPlay <= 16)
+    #expect(hosted.actionButtons.count == 5)
+    expectFullyVisible(hosted.actionButtons.last, in: hosted.host)
+    expectFullyVisible(hosted.importButton, in: hosted.host)
+    #expect(hosted.gapFromScrollToRename > 60)
+    #expect(hosted.gapFromScrollToRename < 120)
+}
+
 @MainActor
 private struct HostedValetSidebar {
     let host: NSHostingView<AnyView>
@@ -52,6 +69,8 @@ private struct HostedValetSidebar {
     let scrollHeight: CGFloat
     let gapFromLastPlayToRename: CGFloat
     let gapFromScrollToRename: CGFloat
+    let columnHeaderHeight: CGFloat
+    let gapFromColumnHeaderToFirstPlay: CGFloat
 
     func close() {
         window.contentView = nil
@@ -113,8 +132,10 @@ private func hostedValetSidebar(
     let plays = rings.filter { abs($0.1.width - 22) < 1 && abs($0.1.height - 22) < 1 }
     let actionRings = rings.filter { abs($0.1.height - 30) < 1 && $0.1.minX < 80 }
     let actions = actionRings.map(\.0)
+    let firstPlay = plays.min { $0.1.minY < $1.1.minY }
     let lastPlay = plays.max { $0.1.maxY < $1.1.maxY }
     let rename = actionRings.first
+    let importFrame = rings.first { abs($0.1.height - 30) < 1 && $0.1.minX > 150 }?.1
     let gapFromLastPlay: CGFloat
     if let lastPlay, let rename {
         gapFromLastPlay = rename.1.minY - lastPlay.1.maxY
@@ -122,12 +143,26 @@ private func hostedValetSidebar(
         gapFromLastPlay = 999
     }
     let scroll = valetScrollView(in: host)
+    let scrollFrame = scroll.map { $0.convert($0.bounds, to: host) }
     let gapFromScroll: CGFloat
-    if let scroll, let rename {
-        let scrollFrame = scroll.convert(scroll.bounds, to: host)
+    if let scrollFrame, let rename {
         gapFromScroll = rename.1.minY - scrollFrame.maxY
     } else {
         gapFromScroll = 999
+    }
+    // NAME / KIND / LENGTH are drawn text, so the hosted AppKit tree has no
+    // label views. The header sits in the leftover band between Import Audio
+    // and the scrolling rows.
+    let columnHeaderHeight: CGFloat
+    let gapFromHeaderToFirstPlay: CGFloat
+    if let importFrame, let scrollFrame, let firstPlay {
+        let headerTop = importFrame.maxY + ValetSidebarLayout.stackSpacing
+        let headerBottom = scrollFrame.minY - ValetSidebarLayout.listSpacing
+        columnHeaderHeight = headerBottom - headerTop
+        gapFromHeaderToFirstPlay = firstPlay.1.minY - headerBottom
+    } else {
+        columnHeaderHeight = 999
+        gapFromHeaderToFirstPlay = 999
     }
 
     return HostedValetSidebar(
@@ -142,7 +177,9 @@ private func hostedValetSidebar(
         scrolls: scroll != nil,
         scrollHeight: scroll?.bounds.height ?? 0,
         gapFromLastPlayToRename: gapFromLastPlay,
-        gapFromScrollToRename: gapFromScroll
+        gapFromScrollToRename: gapFromScroll,
+        columnHeaderHeight: columnHeaderHeight,
+        gapFromColumnHeaderToFirstPlay: gapFromHeaderToFirstPlay
     )
 }
 

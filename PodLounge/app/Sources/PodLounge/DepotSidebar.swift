@@ -136,6 +136,7 @@ struct DepotSidebar: View {
                 ScrollView {
                     measuredAssetRows
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
             }
             .frame(height: layout.remainingListHeight, alignment: .top)
         } else {
@@ -149,6 +150,7 @@ struct DepotSidebar: View {
 
     private var measuredColumnHeader: some View {
         columnHeader
+            .fixedSize(horizontal: false, vertical: true)
             .background(ValetHeightProbe(key: ValetColumnHeaderHeightKey.self))
     }
 
@@ -160,7 +162,7 @@ struct DepotSidebar: View {
 
     private var columnHeader: some View {
         HStack(spacing: ValetColumns.leadingGap) {
-            Color.clear.frame(width: ValetColumns.leadingSlot)
+            Color.clear.frame(width: ValetColumns.leadingSlot, height: 1)
             HStack(spacing: ValetColumns.columnSpacing) {
                 Text("NAME")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,6 +178,7 @@ struct DepotSidebar: View {
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(LoungeTheme.textDim)
         .padding(.horizontal, ValetColumns.rowInset)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var assetRows: some View {
