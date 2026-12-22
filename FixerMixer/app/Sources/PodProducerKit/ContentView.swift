@@ -1077,6 +1077,7 @@ struct ContentView: View {
             let channelID = session.stereos[idx].id
             SelectedChannelPanel(
                 channel: $session.stereos[idx],
+                session: session,
                 rtaBins: session.rtaBins,
                 inputIsClipping: { session.inputIsClipping(channelID: channelID) },
                 onChange: { session.syncParamsToEngine() },
@@ -1086,6 +1087,7 @@ struct ContentView: View {
             let channelID = session.voices[idx].id
             SelectedChannelPanel(
                 channel: $session.voices[idx],
+                session: session,
                 rtaBins: session.rtaBins,
                 inputIsClipping: { session.inputIsClipping(channelID: channelID) },
                 onChange: {

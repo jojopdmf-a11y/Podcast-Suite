@@ -1,11 +1,16 @@
 import Darwin
 import Foundation
 
-/// Streams one mono 16-bit PCM WAV. Writer thread only.
+/// Streams one mono 24-bit PCM WAV. Writer thread only.
 public final class RecordWAVWriter: @unchecked Sendable {
     public let url: URL
     public let sampleRate: Double
     public private(set) var framesWritten: UInt64 = 0
+
+    /// Bytes per mono PCM frame.
+    static let bytesPerSample = 3
+    /// Multiple of 3 so a partial scratch fill never leaves a stray byte.
+    static let scratchCapacity = 128 * 1024 / 3 * 3
 
     private let fd: Int32
     private var scratch: [UInt8]
@@ -21,7 +26,7 @@ public final class RecordWAVWriter: @unchecked Sendable {
     public init(url: URL, sampleRate: Double) throws {
         self.url = url
         self.sampleRate = sampleRate
-        scratch = [UInt8](repeating: 0, count: 128 * 1024)
+        scratch = [UInt8](repeating: 0, count: Self.scratchCapacity)
         let parent = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         var header = [UInt8](repeating: 0, count: 44)
@@ -46,7 +51,7 @@ public final class RecordWAVWriter: @unchecked Sendable {
         guard frames > 0, !closed else { return }
         var i = 0
         while i < frames {
-            let roomSamples = (scratch.count - scratchCount) / 2
+            let roomSamples = (scratch.count - scratchCount) / Self.bytesPerSample
             if roomSamples == 0 {
                 let before = scratchCount
                 flushScratch()
@@ -55,11 +60,7 @@ public final class RecordWAVWriter: @unchecked Sendable {
             }
             let n = min(frames - i, roomSamples)
             for k in 0..<n {
-                let q = Self.quantize(samples[i + k])
-                let u = UInt16(bitPattern: q)
-                scratch[scratchCount] = UInt8(truncatingIfNeeded: u & 0xFF)
-                scratch[scratchCount + 1] = UInt8(truncatingIfNeeded: u >> 8)
-                scratchCount += 2
+                writeSample(Self.quantize(samples[i + k]))
             }
             i += n
             framesWritten += UInt64(n)
@@ -74,7 +75,7 @@ public final class RecordWAVWriter: @unchecked Sendable {
         guard frames > 0, !closed else { return }
         var left = frames
         while left > 0 {
-            let roomSamples = (scratch.count - scratchCount) / 2
+            let roomSamples = (scratch.count - scratchCount) / Self.bytesPerSample
             if roomSamples == 0 {
                 let before = scratchCount
                 flushScratch()
@@ -82,10 +83,10 @@ public final class RecordWAVWriter: @unchecked Sendable {
                 continue
             }
             let n = min(left, roomSamples)
-            for k in 0..<(n * 2) {
+            for k in 0..<(n * Self.bytesPerSample) {
                 scratch[scratchCount + k] = 0
             }
-            scratchCount += n * 2
+            scratchCount += n * Self.bytesPerSample
             framesWritten += UInt64(n)
             left -= n
             if scratchCount >= 65_536 {
@@ -101,6 +102,14 @@ public final class RecordWAVWriter: @unchecked Sendable {
         refreshHeader(forceSync: true)
         Darwin.close(fd)
         closed = true
+    }
+
+    private func writeSample(_ q: Int32) {
+        let u = UInt32(bitPattern: q)
+        scratch[scratchCount] = UInt8(truncatingIfNeeded: u & 0xFF)
+        scratch[scratchCount + 1] = UInt8(truncatingIfNeeded: (u >> 8) & 0xFF)
+        scratch[scratchCount + 2] = UInt8(truncatingIfNeeded: (u >> 16) & 0xFF)
+        scratchCount += Self.bytesPerSample
     }
 
     private func maybeRefreshHeader() {
@@ -150,7 +159,7 @@ public final class RecordWAVWriter: @unchecked Sendable {
             guard let base = raw.baseAddress else { return 0 }
             return Self.pwriteAll(fd: fd, base.advanced(by: 40), count: 4, offset: 40)
         }
-        headerFrames = dataBytes / 2
+        headerFrames = dataBytes / UInt64(Self.bytesPerSample)
         let now = Date().timeIntervalSinceReferenceDate
         if forceSync || now - lastSync >= 5 {
             Darwin.fsync(fd)
@@ -158,9 +167,14 @@ public final class RecordWAVWriter: @unchecked Sendable {
         }
     }
 
-    static func quantize(_ x: Float) -> Int16 {
+    /// Signed 24-bit PCM. Full-scale negative is −8_388_608; positive clips at 8_388_607.
+    static func quantize(_ x: Float) -> Int32 {
         let clipped = max(-1 as Float, min(1, x))
-        return Int16((clipped * 32767).rounded())
+        if clipped <= -1 { return -8_388_608 }
+        var v = Int32((clipped * 8_388_607).rounded())
+        if v > 8_388_607 { v = 8_388_607 }
+        if v < -8_388_608 { v = -8_388_608 }
+        return v
     }
 
     private static func writeHeader(_ header: inout [UInt8], sampleRate: Double, dataBytes: UInt64) {
@@ -175,9 +189,9 @@ public final class RecordWAVWriter: @unchecked Sendable {
         putU16(&header, 20, 1)
         putU16(&header, 22, 1)
         putU32(&header, 24, rate)
-        putU32(&header, 28, rate * 2)
-        putU16(&header, 32, 2)
-        putU16(&header, 34, 16)
+        putU32(&header, 28, rate * 3)
+        putU16(&header, 32, 3)
+        putU16(&header, 34, 24)
         putASCII(&header, 36, "data")
         putU32(&header, 40, data32)
     }

@@ -4,6 +4,7 @@ import SwiftUI
 /// Inspector for the selected channel: RTA + full DSP strip (mirrors channel ON/BYP).
 struct SelectedChannelPanel: View {
     @Binding var channel: ChannelStripState
+    @ObservedObject var session: MixerSession
     var rtaBins: [Float]
     /// Polled by the clip lamp. True for about 2 seconds after the post-gain input hits 0 dBFS.
     var inputIsClipping: () -> Bool = { false }
@@ -13,9 +14,11 @@ struct SelectedChannelPanel: View {
 
     @State private var isRenaming = false
     @FocusState private var nameFieldFocused: Bool
+    @State private var showSavePreset = false
+    @State private var presetNameDraft = ""
 
-    /// RTA keeps the height it had before the header was tightened.
-    /// The points that header gave back go to EQ 2520.
+    /// RTA keeps the bar-graph height it had before the header was tightened.
+    /// The points that header gave back, plus the hidden RTA label row, go to EQ 2520.
     /// Para EQ / De-ess and the bottom row keep these heights at every window size.
     /// The window minimum is the strip bay from job 6; this column’s own floor stays 600.
     enum Layout {
@@ -31,10 +34,23 @@ struct SelectedChannelPanel: View {
         static let levelerShare: CGFloat = 110
         /// Name stack (~32), the 5 pt gap, and the stacked input-gain knob (71).
         static let legacyHeaderBlock: CGFloat = 108
-        /// Name, DSP ALL, clip, and input gain on one short row. The knob face sets this.
-        static let headerBlock: CGFloat = 48
+        /// Name and input gain. The 34 pt knob face is 42 pt with its ring.
+        static let headerTitleRow: CGFloat = 42
+        /// DSP ALL, presets, and Hide DSP. `BypassToggle` is 26 pt.
+        static let headerToolbarRow: CGFloat = 26
+        /// Space between the title row and the toolbar.
+        static let headerRowGap: CGFloat = 2
+        /// Two-row header: title, gap, and toolbar.
+        static let headerBlock: CGFloat = headerTitleRow + headerRowGap + headerToolbarRow
         /// Points the tighter header returns to the card column. EQ 2520 receives them.
         static var headerSavings: CGFloat { legacyHeaderBlock - headerBlock }
+        /// `"RTA"` / `"40 Hz → 16 kHz"` row plus the 4 pt gap under it. Hidden on this panel.
+        static let rtaLabelRow: CGFloat = 15
+
+        /// Card column under the header. Panel padding is `gap` on top and bottom, plus the gap under the header.
+        static func cardColumnHeight(panelHeight: CGFloat) -> CGFloat {
+            max(0, panelHeight - gap * 3 - headerBlock)
+        }
 
         /// Room left for RTA and EQ 2520 after the fixed module rows.
         static func shareBudget(columnHeight: CGFloat, voice: Bool) -> CGFloat {
@@ -48,13 +64,14 @@ struct SelectedChannelPanel: View {
             shareBudget(columnHeight: columnHeight, voice: voice) / 2
         }
 
-        /// RTA height from before the header was tightened, so this change does not shorten the graph.
+        /// RTA frame with the label row removed, so the bars keep the height they had before the header was tightened.
         static func rtaHeight(columnHeight: CGFloat, voice: Bool) -> CGFloat {
             let preserved = equalShare(columnHeight: max(0, columnHeight - headerSavings), voice: voice)
-            return min(preserved, shareBudget(columnHeight: columnHeight, voice: voice))
+            let withoutLabel = max(0, preserved - rtaLabelRow)
+            return min(withoutLabel, shareBudget(columnHeight: columnHeight, voice: voice))
         }
 
-        /// EQ 2520 gets its old share plus the height the header gave back.
+        /// EQ 2520 gets its old share plus the height the header and the hidden RTA label gave back.
         static func eqHeight(columnHeight: CGFloat, voice: Bool) -> CGFloat {
             max(0, shareBudget(columnHeight: columnHeight, voice: voice) - rtaHeight(columnHeight: columnHeight, voice: voice))
         }
@@ -86,44 +103,62 @@ struct SelectedChannelPanel: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onChange(of: channel) { _, _ in onChange() }
+        .onAppear { session.reloadChannelDSPPresets() }
+        .sheet(isPresented: $showSavePreset) {
+            savePresetSheet
+        }
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 6) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .center, spacing: 6) {
+        VStack(alignment: .leading, spacing: Layout.headerRowGap) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
                     nameControl
-                        .layoutPriority(1)
-                    if !channel.isStereo {
-                        dspAllInline
-                    }
+                    channelSubtitle
                 }
-                HStack(spacing: 6) {
-                    Text("SELECTED CHANNEL")
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
-                        .tracking(0.6)
-                        .foregroundStyle(APILook.accentBlue)
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text("Export name → \(channel.bounceStemBaseName)_fixed.wav")
-                        .font(.system(size: 7, weight: .medium, design: .monospaced))
-                        .foregroundStyle(APILook.labelDim)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                    Text(channel.fileURL?.lastPathComponent ?? "—")
-                        .font(.system(size: 8, weight: .medium, design: .monospaced))
-                        .foregroundStyle(APILook.labelDim)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                inputGainCluster
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(height: Layout.headerTitleRow, alignment: .center)
+
+            HStack(alignment: .center, spacing: 6) {
+                if !channel.isStereo {
+                    dspAllInline
+                    Rectangle()
+                        .fill(APILook.border.opacity(0.85))
+                        .frame(width: 1, height: 14)
+                }
+                dspPresetControls
+                Spacer(minLength: 4)
+                if let onHideDSP {
+                    DeckHideDSPButton(action: onHideDSP)
                 }
             }
-            Spacer(minLength: 4)
-            if let onHideDSP {
-                DeckHideDSPButton(action: onHideDSP)
-            }
-            inputGainCluster
+            .frame(height: Layout.headerToolbarRow, alignment: .center)
         }
         .frame(height: Layout.headerBlock, alignment: .center)
+    }
+
+    private var channelSubtitle: some View {
+        HStack(spacing: 6) {
+            Text("SELECTED CHANNEL")
+                .font(.system(size: 8, weight: .bold, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(APILook.accentBlue)
+                .lineLimit(1)
+                .fixedSize()
+            Text("Export name → \(channel.bounceStemBaseName)_fixed.wav")
+                .font(.system(size: 7, weight: .medium, design: .monospaced))
+                .foregroundStyle(APILook.labelDim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(channel.fileURL?.lastPathComponent ?? "—")
+                .font(.system(size: 8, weight: .medium, design: .monospaced))
+                .foregroundStyle(APILook.labelDim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
     }
 
     @ViewBuilder
@@ -170,12 +205,74 @@ struct SelectedChannelPanel: View {
                 .font(.system(size: 10, weight: .bold, design: .rounded))
                 .foregroundStyle(channel.dspBypass ? APILook.labelDim : APILook.ledGreen)
                 .lineLimit(1)
-            Text(channel.dspBypass ? "Bypassed" : "Processing")
-                .font(.system(size: 9, weight: .medium, design: .rounded))
-                .foregroundStyle(APILook.labelDim)
-                .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var dspPresetControls: some View {
+        HStack(spacing: 4) {
+            Menu("Presets") {
+                if session.savedChannelDSPPresets.isEmpty {
+                    Button("No presets") {}
+                        .disabled(true)
+                } else {
+                    ForEach(session.savedChannelDSPPresets) { preset in
+                        Button(preset.name) {
+                            session.applySavedChannelDSPPreset(named: preset.name)
+                        }
+                    }
+                }
+                Divider()
+                Button("Save Preset…") {
+                    presetNameDraft = channel.name
+                    showSavePreset = true
+                }
+                if session.savedChannelDSPPresets.isEmpty == false {
+                    Menu("Delete Preset") {
+                        ForEach(session.savedChannelDSPPresets) { preset in
+                            Button(preset.name, role: .destructive) {
+                                session.deleteChannelDSPPreset(named: preset.name)
+                            }
+                        }
+                    }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .help("Load, save, or delete a channel DSP preset")
+
+            Button("Copy") { session.copySelectedChannelDSP() }
+                .buttonStyle(MixerGhostButtonStyle(compact: true))
+                .help("Copy this channel’s DSP")
+            Button("Paste") { session.pasteCopiedChannelDSP() }
+                .buttonStyle(MixerGhostButtonStyle(compact: true))
+                .disabled(session.copiedChannelDSP == nil)
+                .help("Paste copied DSP onto this channel")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var savePresetSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Save Preset")
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+            TextField("Preset name", text: $presetNameDraft)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { showSavePreset = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    session.saveSelectedChannelDSPPreset(named: presetNameDraft)
+                    showSavePreset = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(presetNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
     }
 
     /// Input trim sits in the header. The clip lamp is the signal right after this gain.
@@ -228,7 +325,7 @@ struct SelectedChannelPanel: View {
             let deVerbW = (inner - gap * 2) * Layout.deVerbShare / shares
             let ambienceW = (inner - gap * 2) * Layout.ambienceShare / shares
             VStack(alignment: .leading, spacing: gap) {
-                RTAView(bins: rtaBins, apiStyle: true)
+                RTAView(bins: rtaBins, apiStyle: true, showHeader: false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .frame(height: rta)
                 eqCard
@@ -764,22 +861,26 @@ private struct DeEssGRMeter: View {
 struct RTAView: View {
     var bins: [Float]
     var apiStyle: Bool = false
+    /// Master DSP keeps the title row. The selected-channel panel hides it and overlays the hover readout.
+    var showHeader: Bool = true
 
     @State private var hoveredBin: Int? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("RTA")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .tracking(0.6)
-                    .foregroundStyle(apiStyle ? APILook.accentBlue : MixerTheme.cyanDim)
-                Spacer()
-                Text(headerReadout)
-                    .font(.system(size: 8, weight: .medium, design: .monospaced))
-                    .foregroundStyle(apiStyle ? APILook.labelDim : MixerTheme.textSecondary)
-                    .lineLimit(1)
-                    .frame(minWidth: 108, alignment: .trailing)
+        VStack(alignment: .leading, spacing: showHeader ? 4 : 0) {
+            if showHeader {
+                HStack {
+                    Text("RTA")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .tracking(0.6)
+                        .foregroundStyle(apiStyle ? APILook.accentBlue : MixerTheme.cyanDim)
+                    Spacer()
+                    Text(headerReadout)
+                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(apiStyle ? APILook.labelDim : MixerTheme.textSecondary)
+                        .lineLimit(1)
+                        .frame(minWidth: 108, alignment: .trailing)
+                }
             }
 
             VStack(spacing: 3) {
@@ -833,6 +934,21 @@ struct RTAView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(apiStyle ? APILook.border : MixerTheme.cyan.opacity(0.3), lineWidth: 1)
             )
+            .overlay(alignment: .topTrailing) {
+                if !showHeader, hoveredBin != nil {
+                    Text(headerReadout)
+                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(apiStyle ? APILook.label : MixerTheme.textSecondary)
+                        .lineLimit(1)
+                        .padding(4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.black.opacity(0.62))
+                        )
+                        .padding(4)
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 

@@ -1888,7 +1888,8 @@ final class MixerEngine: @unchecked Sendable {
                 guard !buf.isEmpty else { continue }
                 try WAVIO.write(
                     url: url,
-                    buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
+                    buffer: .init(sampleRate: sr, channelCount: 1, samples: buf),
+                    bitsPerSample: 24
                 )
                 written[i] = url
                 starts[i] = 0
@@ -2605,6 +2606,14 @@ final class MixerEngine: @unchecked Sendable {
         defer { lock.unlock() }
         guard voiceBuffers.indices.contains(index) else { return [] }
         return voiceBuffers[index]
+    }
+
+    /// Test seam. Speaker number the engine uses for this voice index.
+    func speakerNumberForTest(_ index: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard speakerNumbers.indices.contains(index) else { return index + 1 }
+        return speakerNumbers[index]
     }
 
     @discardableResult

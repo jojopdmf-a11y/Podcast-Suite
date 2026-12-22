@@ -39,7 +39,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PodProducerKitTests",
-            dependencies: ["PodProducerKit"],
+            dependencies: ["PodProducerKit", "RecordCore"],
             path: "Tests/PodProducerKitTests"
         ),
     ]

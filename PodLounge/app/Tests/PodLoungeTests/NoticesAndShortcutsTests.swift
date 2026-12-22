@@ -38,6 +38,31 @@ private func deleteNoticesDefaults(_ suite: String, _ defaults: UserDefaults) {
     #expect(LoungeMenuShortcuts.saveProject != saveAs)
     #expect(LoungeMenuShortcuts.backToLounge != saveAs)
     #expect(LoungeMenuShortcuts.fitMinimumWindow != saveAs)
+    #expect(LoungeMenuShortcuts.hideApp != saveAs)
+}
+
+@Test func hideAppShortcutIsCommandH() {
+    #expect(LoungeMenuShortcuts.hideApp.key.character == "h")
+    #expect(LoungeMenuShortcuts.hideApp.modifiers == .command)
+    #expect(LoungeMenuShortcuts.hideOthers.key.character == "h")
+    #expect(LoungeMenuShortcuts.hideOthers.modifiers == [.command, .option])
+    #expect(LoungeAppVisibility.hideTitle == "Hide PodParlor")
+}
+
+@Test @MainActor func hideMenuEnsureInstallsCommandHHidePodParlor() {
+    let menu = NSMenu(title: "PodParlor")
+    menu.addItem(withTitle: "About PodParlor", action: nil, keyEquivalent: "")
+    menu.addItem(withTitle: "Quit PodParlor", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let hide = LoungeAppVisibility.ensure(on: menu)
+    #expect(hide?.title == "Hide PodParlor")
+    #expect(hide?.keyEquivalent == "h")
+    #expect(hide?.keyEquivalentModifierMask == [.command])
+    #expect(hide?.action == #selector(NSApplication.hide(_:)))
+    #expect(menu.items.contains { $0.title == "Hide Others" && $0.keyEquivalent == "h" })
+    #expect(menu.items.contains { $0.title == "Show All" })
+    let again = LoungeAppVisibility.ensure(on: menu)
+    #expect(again?.title == "Hide PodParlor")
+    #expect(menu.items.filter { $0.title == "Hide PodParlor" }.count == 1)
 }
 
 @Test func thirdPartyNoticesTextKeepsLameAndRNNoise() {

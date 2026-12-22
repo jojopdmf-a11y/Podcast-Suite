@@ -11,10 +11,28 @@ private func patternFloat(channel: Int, frame: Int) -> Float {
     return Float(centered) / 32768
 }
 
-private func expectedInt16(channel: Int, frame: Int) -> Int16 {
+private let pcmBytesPerSample = 3
+
+private func expectedInt24(channel: Int, frame: Int) -> Int32 {
     let x = patternFloat(channel: channel, frame: frame)
     let clipped = max(-1 as Float, min(1, x))
-    return Int16((clipped * 32767).rounded())
+    if clipped <= -1 { return -8_388_608 }
+    var v = Int32((clipped * 8_388_607).rounded())
+    if v > 8_388_607 { v = 8_388_607 }
+    if v < -8_388_608 { v = -8_388_608 }
+    return v
+}
+
+private func readInt24(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> Int32 {
+    var v = Int32(bytes[offset]) | (Int32(bytes[offset + 1]) << 8) | (Int32(bytes[offset + 2]) << 16)
+    if v & 0x800000 != 0 { v |= ~0xFFFFFF }
+    return v
+}
+
+private func readInt24(_ bytes: [UInt8], _ offset: Int) -> Int32 {
+    var v = Int32(bytes[offset]) | (Int32(bytes[offset + 1]) << 8) | (Int32(bytes[offset + 2]) << 16)
+    if v & 0x800000 != 0 { v |= ~0xFFFFFF }
+    return v
 }
 
 private func readU16(_ bytes: UnsafeRawBufferPointer, _ offset: Int) -> UInt16 {
@@ -169,7 +187,7 @@ private func verifyTake(folder: URL, totalSourceFrames: Int, skipAt: Int?) throw
     for ch in 0..<channelCount {
         let url = folder.appendingPathComponent("Speaker_\(ch + 1).recording.wav")
         let (info, handle) = try readWavInfo(url)
-        if info.channels != 1 || info.bits != 16 || info.sampleRate != 48_000 {
+        if info.channels != 1 || info.bits != 24 || info.sampleRate != 48_000 {
             throw TestError("header format ch=\(ch) rate=\(info.sampleRate) bits=\(info.bits) channels=\(info.channels)")
         }
         let dataSize = Int(info.dataSize)
@@ -179,35 +197,33 @@ private func verifyTake(folder: URL, totalSourceFrames: Int, skipAt: Int?) throw
         if info.fileSize != 44 + dataSize {
             throw TestError("\(url.lastPathComponent) size \(info.fileSize) != 44+\(dataSize)")
         }
-        let frames = dataSize / 2
+        let frames = dataSize / pcmBytesPerSample
         if frames != expectedFrames {
             throw TestError("\(url.lastPathComponent) frames \(frames) != \(expectedFrames)")
         }
         var frame = 0
         var mismatches = 0
         let chunkFrames = 16_384
-        var chunk = [UInt8](repeating: 0, count: chunkFrames * 2)
+        var chunk = [UInt8](repeating: 0, count: chunkFrames * pcmBytesPerSample)
         while frame < frames {
             let n = min(chunkFrames, frames - frame)
             let got = chunk.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return 0 }
-                return Darwin.read(handle.fileDescriptor, base, n * 2)
+                return Darwin.read(handle.fileDescriptor, base, n * pcmBytesPerSample)
             }
-            if got != n * 2 {
+            if got != n * pcmBytesPerSample {
                 throw TestError("short read \(url.lastPathComponent) at \(frame)")
             }
             for i in 0..<n {
-                let lo = UInt16(chunk[i * 2])
-                let hi = UInt16(chunk[i * 2 + 1])
-                let sample = Int16(bitPattern: lo | (hi << 8))
+                let sample = readInt24(chunk, i * pcmBytesPerSample)
                 let out = frame + i
-                let expect: Int16
+                let expect: Int32
                 if skipAt != nil, out >= skip, out < skip + skipLen {
                     expect = 0
                 } else if skipAt != nil, out >= skip + skipLen {
-                    expect = expectedInt16(channel: ch, frame: out - skipLen)
+                    expect = expectedInt24(channel: ch, frame: out - skipLen)
                 } else {
-                    expect = expectedInt16(channel: ch, frame: out)
+                    expect = expectedInt24(channel: ch, frame: out)
                 }
                 if sample != expect {
                     mismatches += 1
@@ -357,18 +373,18 @@ private func runRealtime() throws -> (overflowFrames: Int, overflowAt: Int, ring
         let url = folder.appendingPathComponent("Speaker_\(ch + 1).recording.wav")
         let (info, handle) = try readWavInfo(url)
         defer { try? handle.close() }
-        let frames = Int(info.dataSize) / 2
+        let frames = Int(info.dataSize) / pcmBytesPerSample
         if frames != total || info.fileSize != 44 + Int(info.dataSize) {
             throw TestError("realtime: \(url.lastPathComponent) frames \(frames) != \(total)")
         }
-        guard let data = try handle.readToEnd(), data.count == frames * 2 else {
+        guard let data = try handle.readToEnd(), data.count == frames * pcmBytesPerSample else {
             throw TestError("realtime: short read \(url.lastPathComponent)")
         }
         var bad = 0
         data.withUnsafeBytes { raw in
             for f in 0..<frames {
-                let sample = Int16(bitPattern: UInt16(raw[f * 2]) | (UInt16(raw[f * 2 + 1]) << 8))
-                let expect: Int16 = (f >= at && f < at + len) ? 0 : expectedInt16(channel: ch, frame: f)
+                let sample = readInt24(raw, f * pcmBytesPerSample)
+                let expect: Int32 = (f >= at && f < at + len) ? 0 : expectedInt24(channel: ch, frame: f)
                 if sample != expect {
                     bad += 1
                     if bad <= 3 { print("FAIL realtime \(url.lastPathComponent) frame \(f) got \(sample) expect \(expect)") }
@@ -457,27 +473,27 @@ private func runCrashTest() throws {
     }
     let pcmBytes = info.fileSize - 44
     let gap = pcmBytes - Int(info.dataSize)
-    let oneSecond = 48_000 * 2
+    let oneSecond = 48_000 * pcmBytesPerSample
     if gap < 0 || gap > oneSecond {
         throw TestError("crash header is \(gap) bytes behind the file (limit \(oneSecond))")
     }
-    let frames = Int(info.dataSize) / 2
+    let frames = Int(info.dataSize) / pcmBytesPerSample
     if frames <= 0 {
         throw TestError("crash file has no committed frames")
     }
     var frame = 0
     let chunkFrames = 8192
-    var chunk = [UInt8](repeating: 0, count: chunkFrames * 2)
+    var chunk = [UInt8](repeating: 0, count: chunkFrames * pcmBytesPerSample)
     while frame < frames {
         let n = min(chunkFrames, frames - frame)
         let got = chunk.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return 0 }
-            return Darwin.read(handle.fileDescriptor, base, n * 2)
+            return Darwin.read(handle.fileDescriptor, base, n * pcmBytesPerSample)
         }
-        if got != n * 2 { throw TestError("crash short read at \(frame)") }
+        if got != n * pcmBytesPerSample { throw TestError("crash short read at \(frame)") }
         for i in 0..<n {
-            let sample = Int16(bitPattern: UInt16(chunk[i * 2]) | (UInt16(chunk[i * 2 + 1]) << 8))
-            let expect = expectedInt16(channel: 0, frame: frame + i)
+            let sample = readInt24(chunk, i * pcmBytesPerSample)
+            let expect = expectedInt24(channel: 0, frame: frame + i)
             if sample != expect {
                 throw TestError("crash frame \(frame + i) got \(sample) expect \(expect)")
             }
