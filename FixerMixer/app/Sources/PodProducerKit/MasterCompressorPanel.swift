@@ -1,5 +1,33 @@
 import AppKit
+import Foundation
 import SwiftUI
+
+/// Master compressor meter: GR, OUT, or IN. Reading never writes.
+/// A missing or unknown value means GR.
+enum MasterCompressorMeterMode {
+    static let gr = 0
+    static let out = 1
+    static let inn = 2
+    static let defaultsKey = "podproducer.masterCompressorMeterMode"
+    static let defaultMode = gr
+
+    static func clamp(_ value: Int) -> Int {
+        (gr...inn).contains(value) ? value : defaultMode
+    }
+
+    static func read(from defaults: UserDefaults = .standard) -> Int {
+        guard defaults.object(forKey: defaultsKey) != nil else { return defaultMode }
+        return clamp(defaults.integer(forKey: defaultsKey))
+    }
+
+    /// Writes only when the choice actually changes, so opening the panel
+    /// while the key is missing does not create it.
+    static func apply(_ mode: Int, to defaults: UserDefaults = .standard) {
+        let next = clamp(mode)
+        guard next != read(from: defaults) else { return }
+        defaults.set(next, forKey: defaultsKey)
+    }
+}
 
 // MARK: - Hardware-inspired chrome (original — not affiliated with Waves/API)
 
@@ -792,7 +820,7 @@ struct MasterCompressorPanel: View {
     /// Lounge only. Nil keeps the panel up, which is the standalone desk.
     var onHideDSP: (() -> Void)? = nil
 
-    @State private var meterMode = 1 // 0 GR, 1 OUT, 2 IN
+    @State private var meterMode = MasterCompressorMeterMode.read() // 0 GR, 1 OUT, 2 IN
 
     private var leftMeter: Float {
         switch meterMode {
@@ -978,11 +1006,11 @@ struct MasterCompressorPanel: View {
                     .font(.system(size: 9, weight: .heavy, design: .rounded))
                     .tracking(1)
                     .foregroundStyle(APILook.label)
-                APIPushButton(title: "GR", lit: meterMode == 0, led: APILook.ledRed) { meterMode = 0 }
+                APIPushButton(title: "GR", lit: meterMode == 0, led: APILook.ledRed) { selectMeterMode(MasterCompressorMeterMode.gr) }
                     .frame(width: 56)
-                APIPushButton(title: "OUT", lit: meterMode == 1, led: APILook.ledYellow) { meterMode = 1 }
+                APIPushButton(title: "OUT", lit: meterMode == 1, led: APILook.ledYellow) { selectMeterMode(MasterCompressorMeterMode.out) }
                     .frame(width: 56)
-                APIPushButton(title: "IN", lit: meterMode == 2, led: APILook.ledGreen) { meterMode = 2 }
+                APIPushButton(title: "IN", lit: meterMode == 2, led: APILook.ledGreen) { selectMeterMode(MasterCompressorMeterMode.inn) }
                     .frame(width: 56)
                 Spacer(minLength: 4)
                 Text(String(format: "GR  %.1f dB", grDb))
@@ -1001,6 +1029,11 @@ struct MasterCompressorPanel: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(Color(white: 0.3).opacity(0.45), lineWidth: 1)
         )
+    }
+
+    private func selectMeterMode(_ mode: Int) {
+        meterMode = mode
+        MasterCompressorMeterMode.apply(mode)
     }
 
     private var compressorSection: some View {

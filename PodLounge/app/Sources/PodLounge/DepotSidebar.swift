@@ -19,70 +19,45 @@ enum ValetColumns {
 struct DepotSidebar: View {
     @EnvironmentObject private var session: ProjectSession
     @State private var finderDropHover = false
+    @State private var headerHeight: CGFloat = 0
+    @State private var selectedHeight: CGFloat = 0
+    @State private var columnHeaderHeight: CGFloat = 0
+    @State private var assetRowsHeight: CGFloat = 0
+
+    private var listContentHeight: CGFloat {
+        columnHeaderHeight + ValetSidebarLayout.listSpacing + assetRowsHeight
+    }
 
     var body: some View {
         GeometryReader { geo in
-            // A long list scrolls. A short one stays as tall as its rows.
-            // Room below the list for the selected-file actions, including Save a Copy and Show in Finder.
-            let listCap = max(72, geo.size.height - 340)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ValetTitleText(size: 16)
-                        Text("Project audio")
-                            .font(.system(size: 11))
-                            .foregroundStyle(LoungeTheme.textDim)
-                    }
-                    Spacer(minLength: 8)
-                    Button("Import Audio") { session.importAudio() }
-                        .buttonStyle(LoungeButtonStyle(prominent: true))
-                        .disabled(session.package == nil || session.navigationLocked)
-                        .accessibilityIdentifier("lounge.import")
-                }
-                if session.limiterExporting {
-                    Text("Exporting…")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(LoungeTheme.amber)
-                    Text("TheValet stays locked until the file is written.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if session.trimmerExporting {
-                    Text("Exporting…")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(LoungeTheme.amber)
-                    Text("TheValet stays locked until the cut is written.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if session.stripperRunning {
-                    Text("Splitting…")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(LoungeTheme.amber)
-                    Text("TheValet stays locked until the split finishes or you press Cancel.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(LoungeTheme.textDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            VStack(alignment: .leading, spacing: ValetSidebarLayout.stackSpacing) {
+                headerBlock
+                    .fixedSize(horizontal: false, vertical: true)
+                    .background(ValetHeightProbe(key: ValetHeaderHeightKey.self))
                 if session.package != nil {
-                    VStack(alignment: .leading, spacing: 6) {
-                        columnHeader
-                        if session.assets.count > 8 {
-                            ScrollView { assetRows }
-                                .frame(height: listCap)
-                        } else {
-                            assetRows
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: session.assets.count <= 8)
+                    valetFileList(availableHeight: geo.size.height)
                     selectedSection
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                        .background(ValetHeightProbe(key: ValetSelectedHeightKey.self))
                 } else if session.activeWorkspace == .fixer {
                     addSelectedButton
                 }
-                Spacer(minLength: 0)
             }
-            .padding(16)
+            .padding(ValetSidebarLayout.padding)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+            .onPreferenceChange(ValetHeaderHeightKey.self) { next in
+                if abs(headerHeight - next) > 0.5 { headerHeight = next }
+            }
+            .onPreferenceChange(ValetSelectedHeightKey.self) { next in
+                if abs(selectedHeight - next) > 0.5 { selectedHeight = next }
+            }
+            .onPreferenceChange(ValetColumnHeaderHeightKey.self) { next in
+                if abs(columnHeaderHeight - next) > 0.5 { columnHeaderHeight = next }
+            }
+            .onPreferenceChange(ValetAssetRowsHeightKey.self) { next in
+                if abs(assetRowsHeight - next) > 0.5 { assetRowsHeight = next }
+            }
         }
         .background(LoungeTheme.backgroundRaised)
         .overlay {
@@ -103,9 +78,91 @@ struct DepotSidebar: View {
         }
     }
 
+    private var headerBlock: some View {
+        VStack(alignment: .leading, spacing: ValetSidebarLayout.stackSpacing) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    ValetTitleText(size: 16)
+                    Text("Project audio")
+                        .font(.system(size: 11))
+                        .foregroundStyle(LoungeTheme.textDim)
+                }
+                Spacer(minLength: 8)
+                Button("Import Audio") { session.importAudio() }
+                    .buttonStyle(LoungeButtonStyle(prominent: true))
+                    .disabled(session.package == nil || session.navigationLocked)
+                    .accessibilityIdentifier("lounge.import")
+            }
+            if session.limiterExporting {
+                Text("Exporting…")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LoungeTheme.amber)
+                Text("TheValet stays locked until the file is written.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(LoungeTheme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if session.trimmerExporting {
+                Text("Exporting…")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LoungeTheme.amber)
+                Text("TheValet stays locked until the cut is written.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(LoungeTheme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if session.stripperRunning {
+                Text("Splitting…")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(LoungeTheme.amber)
+                Text("TheValet stays locked until the split finishes or you press Cancel.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(LoungeTheme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func valetFileList(availableHeight: CGFloat) -> some View {
+        let layout = ValetSidebarLayout.fitting(
+            availableHeight: availableHeight,
+            headerHeight: headerHeight,
+            selectedHeight: selectedHeight,
+            listContentHeight: listContentHeight
+        )
+        let ready = headerHeight > 1 && selectedHeight > 1 && columnHeaderHeight > 1 && assetRowsHeight > 1
+        if ready && layout.listScrolls {
+            VStack(alignment: .leading, spacing: ValetSidebarLayout.listSpacing) {
+                measuredColumnHeader
+                ScrollView {
+                    measuredAssetRows
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .frame(height: layout.remainingListHeight, alignment: .top)
+        } else {
+            VStack(alignment: .leading, spacing: ValetSidebarLayout.listSpacing) {
+                measuredColumnHeader
+                measuredAssetRows
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var measuredColumnHeader: some View {
+        columnHeader
+            .fixedSize(horizontal: false, vertical: true)
+            .background(ValetHeightProbe(key: ValetColumnHeaderHeightKey.self))
+    }
+
+    private var measuredAssetRows: some View {
+        assetRows
+            .fixedSize(horizontal: false, vertical: true)
+            .background(ValetHeightProbe(key: ValetAssetRowsHeightKey.self))
+    }
+
     private var columnHeader: some View {
         HStack(spacing: ValetColumns.leadingGap) {
-            Color.clear.frame(width: ValetColumns.leadingSlot)
+            Color.clear.frame(width: ValetColumns.leadingSlot, height: 1)
             HStack(spacing: ValetColumns.columnSpacing) {
                 Text("NAME")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,6 +178,7 @@ struct DepotSidebar: View {
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(LoungeTheme.textDim)
         .padding(.horizontal, ValetColumns.rowInset)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var assetRows: some View {
@@ -351,5 +409,43 @@ enum ByteCountLabel {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
+    }
+}
+
+private struct ValetHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ValetSelectedHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ValetColumnHeaderHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ValetAssetRowsHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ValetHeightProbe<Key: PreferenceKey>: View where Key.Value == CGFloat {
+    var key: Key.Type
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear.preference(key: key, value: geo.size.height)
+        }
     }
 }
