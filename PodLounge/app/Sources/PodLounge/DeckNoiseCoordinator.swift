@@ -37,7 +37,11 @@ final class DeckNoiseCoordinator {
             let saved = DeckNoiseStore.savedFingerprint(projectRoot: projectRoot, key: key)
             let ready = saved?.matchesSource(bytes: source.bytes, modifiedMilliseconds: source.modifiedMilliseconds) == true
             if voice.enabled, ready {
-                if applied[voice.id] != saved {
+                // `engine.load` (append, restore, re-import) clears the cleaned
+                // playback buffer. The fingerprint cache can still match, so a
+                // matching `applied` entry is not enough: reinstall whenever the
+                // mixer no longer holds that copy.
+                if applied[voice.id] != saved || model.deckNoiseIsInstalled(id: voice.id) == false {
                     installCached(model: model, voice: voice, projectRoot: projectRoot, key: key, fingerprint: saved)
                 }
                 failures[key] = nil

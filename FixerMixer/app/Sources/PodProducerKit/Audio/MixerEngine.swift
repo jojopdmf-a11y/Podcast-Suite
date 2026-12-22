@@ -783,6 +783,15 @@ final class MixerEngine: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// True when this strip still has the cleaned copy playback blends against.
+    /// `load` clears that copy, so the Lounge uses this to know a cached clean must be installed again.
+    func hasCleanedVoice(at index: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard voiceClean.indices.contains(index) else { return false }
+        return voiceClean[index].isEmpty == false
+    }
+
     func voiceHasAudio(at index: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
