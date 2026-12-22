@@ -439,6 +439,7 @@ import Testing
     session.newRecordSession()
     session.addBlankStrip()
     session.voices[0].inputChannel = 0
+    session.voices[0].recordEnabled = true
     session.toggleRecord()
     #expect(session.status == DeckStatusCopy.microphoneDenied(appName: "TheDecks"))
     #expect(session.microphoneSettingsVisible)
@@ -461,6 +462,7 @@ import Testing
     session.newRecordSession()
     session.addBlankStrip()
     session.voices[0].inputChannel = 0
+    session.voices[0].recordEnabled = true
     session.toggleRecord()
     await Task.yield()
     #expect(session.status == DeckStatusCopy.microphoneDenied(appName: "Lounge"))

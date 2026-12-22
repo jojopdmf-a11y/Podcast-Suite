@@ -86,6 +86,7 @@ enum MixerMixFile {
         var muteSpans: [MuteSpan]?
         var inputChannel: Int?
         /// R on the strip. Older mixes omit this, which means on.
+        /// New tracks start with Rec off; a saved true or false is restored as written.
         var recordEnabled: Bool?
         /// Linked partner by speaker number (mono only). Older mixes omit this.
         var linkedPeerSpeakerNumber: Int?

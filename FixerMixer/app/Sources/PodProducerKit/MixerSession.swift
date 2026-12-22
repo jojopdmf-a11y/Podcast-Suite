@@ -320,8 +320,8 @@ struct ChannelStripState: Identifiable, Equatable {
     /// Hardware input channel (0-based). Nil means no input, so this strip does not record.
     var inputChannel: Int? = nil
     /// R on the strip. Off skips the next take and does not clear `inputChannel`.
-    /// Older mixes omit it, so they load as on.
-    var recordEnabled: Bool = true
+    /// New tracks start with Rec off. Older mixes that omit the key still load as on.
+    var recordEnabled: Bool = false
     /// Painted silence ranges. The show does not get shorter.
     var muteSpans: [MuteSpan] = []
     /// Other mono strip id when DSP + fader + mute are linked. Stereo beds never use this.
@@ -1642,6 +1642,8 @@ final class MixerSession: ObservableObject {
             ch.recordEnabled = kept.recordEnabled
             ch.muteSpans = kept.muteSpans
             ch.timelineTakes = kept.timelineTakes
+            ch.noiseReductionEnabled = kept.noiseReductionEnabled
+            ch.noiseReductionPosition = kept.noiseReductionPosition
             if let peer = kept.linkedPeerID {
                 ch.linkedPeerID = oldVoiceIDToSlot[peer]
             }
@@ -1680,17 +1682,29 @@ final class MixerSession: ObservableObject {
             busyProgress = 0
             busyProgressLabel = "Importing"
             status = "Importing…"
-            try engine.load(
-                voiceURLs: voices.map(\.fileURL),
-                speakerNumbers: voices.map { $0.speakerNumber ?? ($0.id + 1) },
-                stereoURLs: stereos.compactMap(\.fileURL),
-                sampleRateHint: nil
-            ) { fraction, label in
+            let report: (Double, String) -> Void = { fraction, label in
                 Task { @MainActor in
                     self.busyProgress = fraction
                     self.busyProgressLabel = "Importing"
                     self.status = "Importing… \(label)"
                 }
+            }
+            if voices.contains(where: { $0.timelineTakes?.isEmpty == false }) {
+                try engine.load(
+                    voiceTakes: voices.map { Self.voiceTakeSources(for: $0) },
+                    speakerNumbers: voices.map { $0.speakerNumber ?? ($0.id + 1) },
+                    stereoURLs: stereos.compactMap(\.fileURL),
+                    sampleRateHint: nil,
+                    progress: report
+                )
+            } else {
+                try engine.load(
+                    voiceURLs: voices.map(\.fileURL),
+                    speakerNumbers: voices.map { $0.speakerNumber ?? ($0.id + 1) },
+                    stereoURLs: stereos.compactMap(\.fileURL),
+                    sampleRateHint: nil,
+                    progress: report
+                )
             }
             busyProgress = nil
             busyProgressLabel = nil
@@ -1727,6 +1741,17 @@ final class MixerSession: ObservableObject {
             busyProgressLabel = nil
             status = error.localizedDescription
         }
+    }
+
+    private static func voiceTakeSources(for voice: ChannelStripState) -> [MixerEngine.VoiceTakeSource] {
+        if let takes = voice.timelineTakes, takes.isEmpty == false {
+            return takes.compactMap { take in
+                guard let url = take.fileURL else { return nil }
+                return MixerEngine.VoiceTakeSource(url: url, startFrame: max(0, take.startFrame))
+            }
+        }
+        guard let url = voice.fileURL else { return [] }
+        return [MixerEngine.VoiceTakeSource(url: url, startFrame: 0)]
     }
 
     private static func dedupeURLs(_ urls: [URL]) -> [URL] {

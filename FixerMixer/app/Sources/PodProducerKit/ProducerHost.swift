@@ -481,6 +481,12 @@ public final class ProducerLoungeModel: ObservableObject {
         session.engine.installCleanedVoice(at: index, samples: samples)
     }
 
+    public func deckNoiseIsInstalled(id: Int) -> Bool {
+        guard let index = session.voices.firstIndex(where: { $0.id == id }),
+              session.voices[index].isStereo == false else { return false }
+        return session.engine.hasCleanedVoice(at: index)
+    }
+
     public func clearDeckNoise(id: Int) {
         guard let index = session.voices.firstIndex(where: { $0.id == id }) else { return }
         session.engine.clearCleanedVoice(at: index)
