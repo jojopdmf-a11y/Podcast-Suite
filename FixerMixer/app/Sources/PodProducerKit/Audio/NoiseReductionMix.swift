@@ -23,6 +23,16 @@ public enum NoiseReductionMix {
         return middleCapDB + (strongCapDB - middleCapDB) * t
     }
 
+    /// Strength shown in the popover. Same curve as `capDB`.
+    public static func displayDB(position: Float) -> Float {
+        capDB(position: position)
+    }
+
+    /// Live readout such as `"20 dB"`. Rounded to the nearest whole decibel.
+    public static func formattedStrengthDB(position: Float) -> String {
+        "\(Int(displayDB(position: position).rounded())) dB"
+    }
+
     /// Wet amount `w` for `output = (1−w)·original + w·cleaned`. Always below 1.
     public static func wet(position: Float) -> Float {
         let cap = capDB(position: position)

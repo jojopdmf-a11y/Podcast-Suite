@@ -2,6 +2,17 @@ import Foundation
 import Testing
 @testable import PodProducerKit
 
+@Test func noiseReductionStrengthDisplayMatchesTheCapCurve() {
+    #expect(abs(NoiseReductionMix.displayDB(position: 0) - NoiseReductionMix.lightCapDB) < 0.0001)
+    #expect(abs(NoiseReductionMix.displayDB(position: 0.5) - NoiseReductionMix.middleCapDB) < 0.0001)
+    #expect(abs(NoiseReductionMix.displayDB(position: 1) - NoiseReductionMix.strongCapDB) < 0.0001)
+    #expect(NoiseReductionMix.formattedStrengthDB(position: 0) == "6 dB")
+    #expect(NoiseReductionMix.formattedStrengthDB(position: 0.5) == "20 dB")
+    #expect(NoiseReductionMix.formattedStrengthDB(position: 1) == "30 dB")
+    #expect(NoiseReductionMix.formattedStrengthDB(position: -1) == "6 dB")
+    #expect(NoiseReductionMix.formattedStrengthDB(position: 2) == "30 dB")
+}
+
 @Test func noiseReductionWetMappingIsMonotonicAndNeverFull() {
     let light = NoiseReductionMix.wet(position: 0)
     let middle = NoiseReductionMix.wet(position: 0.5)

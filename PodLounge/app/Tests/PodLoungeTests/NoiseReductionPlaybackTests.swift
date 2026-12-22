@@ -49,8 +49,13 @@ private func makeSession() throws -> (ProjectSession, URL, UserDefaults, String)
     return (session, scratch, defaults, suite)
 }
 
+/// GitHub Actions runs the full Pod Lounge suite in parallel on slower Mac runners.
+/// The wait returns as soon as cleaned audio is installed, so a generous ceiling
+/// does not slow the fast path.
+let cleanedAudioWaitTimeoutSeconds: Double = 28
+
 @MainActor
-private func waitUntilCleaned(_ session: ProjectSession, timeoutSeconds: Double = 4) async throws {
+private func waitUntilCleaned(_ session: ProjectSession, timeoutSeconds: Double = cleanedAudioWaitTimeoutSeconds) async throws {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
     while Date() < deadline {
         if session.fixer.session.voices.indices.contains(0),
@@ -60,6 +65,11 @@ private func waitUntilCleaned(_ session: ProjectSession, timeoutSeconds: Double 
         try await Task.sleep(nanoseconds: 50_000_000)
     }
     Issue.record("Timed out waiting for cleaned audio to install.")
+}
+
+@Test func cleanedAudioInstallWaitIsLongEnoughForCI() {
+    #expect(cleanedAudioWaitTimeoutSeconds >= 25)
+    #expect(cleanedAudioWaitTimeoutSeconds <= 30)
 }
 
 @Test @MainActor func decksNoiseReductionToggleAndSliderChangePlayback() async throws {

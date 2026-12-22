@@ -5,12 +5,7 @@ import Testing
 @Test func recordEnableLeavesTheInputAssigned() {
     var channel = ChannelStripState.voice(slot: 0, speakerNumber: 1, name: "Terry")
     channel.inputChannel = 3
-    #expect(channel.recordEnabled)
-    #expect(channel.recordsNextTake)
-
-    channel.recordEnabled = ChannelStripState.recordEnabledAfterClick(current: true, isRecording: false)
     #expect(channel.recordEnabled == false)
-    #expect(channel.inputChannel == 3)
     #expect(channel.recordsNextTake == false)
 
     channel.recordEnabled = ChannelStripState.recordEnabledAfterClick(current: false, isRecording: false)
@@ -18,7 +13,13 @@ import Testing
     #expect(channel.inputChannel == 3)
     #expect(channel.recordsNextTake)
 
+    channel.recordEnabled = ChannelStripState.recordEnabledAfterClick(current: true, isRecording: false)
+    #expect(channel.recordEnabled == false)
+    #expect(channel.inputChannel == 3)
+    #expect(channel.recordsNextTake == false)
+
     channel.inputChannel = nil
+    channel.recordEnabled = true
     #expect(channel.recordsNextTake == false)
 
     #expect(ChannelStripState.recordEnabledAfterClick(current: true, isRecording: true))
@@ -47,6 +48,55 @@ import Testing
     )
     #expect(engine.indicesThatWillRecordForTest() == [0])
     #expect(rick.inputChannel == 1)
+}
+
+@Test @MainActor func newTracksStartWithRecordDisabled() throws {
+    let scratch = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rec-default-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: scratch) }
+
+    #expect(ChannelStripState.voice(slot: 0, speakerNumber: 1).recordEnabled == false)
+
+    let session = MixerSession()
+    session.newRecordSession()
+    session.addBlankStrip()
+    session.newTrack()
+    #expect(session.voices.count == 2)
+    #expect(session.voices.allSatisfy { $0.recordEnabled == false })
+
+    let host = scratch.appendingPathComponent("host.wav")
+    try WAVIO.write(
+        url: host,
+        buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.1, count: 2_400))
+    )
+    session.importAudioFiles([host], append: false)
+    #expect(session.voices.count == 1)
+    #expect(session.voices[0].recordEnabled == false)
+
+    let guest = scratch.appendingPathComponent("guest.wav")
+    try WAVIO.write(
+        url: guest,
+        buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.12, count: 2_400))
+    )
+    session.voices[0].recordEnabled = true
+    session.importAudioFiles([guest], append: true)
+    #expect(session.voices.count == 2)
+    #expect(session.voices[0].recordEnabled)
+    #expect(session.voices[1].recordEnabled == false)
+
+    let folder = scratch.appendingPathComponent("speakers", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for name in ["Speaker_1.wav", "Speaker_2.wav"] {
+        try WAVIO.write(
+            url: folder.appendingPathComponent(name),
+            buffer: WAVIO.Buffer(sampleRate: 48_000, channelCount: 1, samples: Array(repeating: 0.1, count: 2_400))
+        )
+    }
+    let fromStrip = MixerSession()
+    fromStrip.loadStripperFolder(folder)
+    #expect(fromStrip.voices.count == 2)
+    #expect(fromStrip.voices.allSatisfy { $0.recordEnabled == false })
 }
 
 @Test @MainActor func recordEnableIsSavedAndOlderMixesStayOn() throws {

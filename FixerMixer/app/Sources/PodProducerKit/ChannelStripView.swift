@@ -1117,6 +1117,15 @@ private struct NoiseReductionStripControl: View {
     var onInteract: () -> Void = {}
     @State private var showStrength = false
 
+    private var isCleaning: Bool {
+        guard let progress, enabled, progress < 0.999 else { return false }
+        return true
+    }
+
+    private var clampedProgress: Double {
+        min(1, max(0, progress ?? 0))
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             Button {
@@ -1132,11 +1141,11 @@ private struct NoiseReductionStripControl: View {
                     fixedSize: CGSize(width: 26, height: 18)
                 )
                 .overlay(alignment: .bottom) {
-                    if let progress, enabled, progress < 0.999 {
+                    if isCleaning {
                         GeometryReader { geo in
                             Rectangle()
                                 .fill(MixerTheme.bgBottom.opacity(0.85))
-                                .frame(width: geo.size.width * min(1, max(0, progress)), height: 2)
+                                .frame(width: geo.size.width * clampedProgress, height: 2)
                         }
                         .frame(height: 2)
                     }
@@ -1167,8 +1176,24 @@ private struct NoiseReductionStripControl: View {
                 .help("Noise reduction strength, from Light to Strong")
                 .popover(isPresented: $showStrength, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Noise reduction")
-                            .font(.system(size: 12, weight: .semibold))
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("Noise reduction")
+                                .font(.system(size: 12, weight: .semibold))
+                            Spacer(minLength: 8)
+                            Text(NoiseReductionMix.formattedStrengthDB(position: position))
+                                .font(.system(size: 12, weight: .semibold))
+                                .monospacedDigit()
+                                .accessibilityIdentifier("decks.nr.db")
+                        }
+                        if isCleaning {
+                            ProgressView(value: clampedProgress)
+                                .progressViewStyle(.linear)
+                                .accessibilityIdentifier("decks.nr.progress")
+                            Text("Cleaning… \(Int((clampedProgress * 100).rounded()))%")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
                         Slider(
                             value: Binding(
                                 get: { Double(position) },
@@ -1176,11 +1201,13 @@ private struct NoiseReductionStripControl: View {
                             ),
                             in: 0...1
                         )
+                        .disabled(isCleaning)
+                        .opacity(isCleaning ? 0.4 : 1)
                         .accessibilityIdentifier("decks.nr.slider")
                         HStack {
-                            Text("Light")
+                            Text("Light (\(Int(NoiseReductionMix.lightCapDB.rounded())) dB)")
                             Spacer()
-                            Text("Strong")
+                            Text("Strong (\(Int(NoiseReductionMix.strongCapDB.rounded())) dB)")
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(.secondary)

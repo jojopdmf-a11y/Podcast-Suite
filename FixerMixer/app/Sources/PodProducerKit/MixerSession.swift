@@ -320,8 +320,8 @@ struct ChannelStripState: Identifiable, Equatable {
     /// Hardware input channel (0-based). Nil means no input, so this strip does not record.
     var inputChannel: Int? = nil
     /// R on the strip. Off skips the next take and does not clear `inputChannel`.
-    /// Older mixes omit it, so they load as on.
-    var recordEnabled: Bool = true
+    /// New tracks start with Rec off. Older mixes that omit the key still load as on.
+    var recordEnabled: Bool = false
     /// Painted silence ranges. The show does not get shorter.
     var muteSpans: [MuteSpan] = []
     /// Other mono strip id when DSP + fader + mute are linked. Stereo beds never use this.
