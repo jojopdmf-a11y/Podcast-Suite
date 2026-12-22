@@ -194,69 +194,64 @@ public enum NoiseReduction: Sendable {
         // `.none` would leave the converter's filter delay in the cleaned copy.
         converter.primeMethod = .normal
 
+        // Feed the converter continuously. Returning `.noDataNow` between chunks
+        // makes AVAudioConverter treat the file as a paused stream, which can
+        // slip the cleaned copy behind the original on long non-48 kHz tracks.
         let chunk = 16_384
         var output: [Float] = []
         output.reserveCapacity(Int((Double(input.count) * outRate / inRate).rounded()) + 64)
-        var offset = 0
-        while offset < input.count {
-            if isCancelled() { throw NoiseReductionError.cancelled }
-            let count = min(chunk, input.count - offset)
-            let last = endOfStream && offset + count >= input.count
-            let piece = try convertChunk(
-                Array(input[offset..<(offset + count)]),
-                converter: converter,
-                inFormat: inFormat,
-                outFormat: outFormat,
-                inRate: inRate,
-                outRate: outRate,
-                endOfStream: last
-            )
-            output.append(contentsOf: piece)
-            offset += count
-        }
-        return output
-    }
-
-    private static func convertChunk(
-        _ input: [Float],
-        converter: AVAudioConverter,
-        inFormat: AVAudioFormat,
-        outFormat: AVAudioFormat,
-        inRate: Double,
-        outRate: Double,
-        endOfStream: Bool
-    ) throws -> [Float] {
-        guard let inBuffer = AVAudioPCMBuffer(pcmFormat: inFormat, frameCapacity: AVAudioFrameCount(input.count)) else {
-            throw NoiseReductionError.resampleFailed("Could not allocate an input buffer.")
-        }
-        inBuffer.frameLength = AVAudioFrameCount(input.count)
-        input.withUnsafeBufferPointer { source in
-            guard let base = source.baseAddress, let dest = inBuffer.floatChannelData?[0] else { return }
-            dest.update(from: base, count: input.count)
-        }
-        let capacity = AVAudioFrameCount(Int((Double(input.count) * outRate / inRate).rounded()) + 8192)
-        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: max(capacity, 64)) else {
+        let outCapacity = AVAudioFrameCount(chunk + 8_192)
+        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: outCapacity) else {
             throw NoiseReductionError.resampleFailed("Could not allocate an output buffer.")
         }
-        var fed = false
-        var error: NSError?
-        let status = converter.convert(to: outBuffer, error: &error) { _, outStatus in
-            if fed {
-                outStatus.pointee = endOfStream ? .endOfStream : .noDataNow
-                return nil
+
+        var offset = 0
+        var idleDrains = 0
+        while true {
+            if isCancelled() { throw NoiseReductionError.cancelled }
+            outBuffer.frameLength = 0
+            var error: NSError?
+            let status = converter.convert(to: outBuffer, error: &error) { _, outStatus in
+                if offset >= input.count {
+                    outStatus.pointee = endOfStream ? .endOfStream : .endOfStream
+                    return nil
+                }
+                let count = min(chunk, input.count - offset)
+                guard let inBuffer = AVAudioPCMBuffer(
+                    pcmFormat: inFormat,
+                    frameCapacity: AVAudioFrameCount(count)
+                ) else {
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                inBuffer.frameLength = AVAudioFrameCount(count)
+                input.withUnsafeBufferPointer { source in
+                    guard let base = source.baseAddress, let dest = inBuffer.floatChannelData?[0] else { return }
+                    dest.update(from: base.advanced(by: offset), count: count)
+                }
+                offset += count
+                outStatus.pointee = .haveData
+                return inBuffer
             }
-            fed = true
-            outStatus.pointee = .haveData
-            return inBuffer
+            if let error {
+                throw NoiseReductionError.resampleFailed(error.localizedDescription)
+            }
+            if status == .error {
+                throw NoiseReductionError.resampleFailed("The converter failed.")
+            }
+            let frames = Int(outBuffer.frameLength)
+            if frames > 0, let data = outBuffer.floatChannelData?[0] {
+                output.append(contentsOf: UnsafeBufferPointer(start: data, count: frames))
+                idleDrains = 0
+            } else if offset >= input.count {
+                idleDrains += 1
+            }
+            if status == .endOfStream { break }
+            if offset >= input.count, idleDrains >= 2 { break }
+            if offset < input.count, frames == 0, status == .inputRanDry {
+                throw NoiseReductionError.resampleFailed("The converter ran dry before the track ended.")
+            }
         }
-        if let error {
-            throw NoiseReductionError.resampleFailed(error.localizedDescription)
-        }
-        if status == .error {
-            throw NoiseReductionError.resampleFailed("The converter failed.")
-        }
-        let frames = Int(outBuffer.frameLength)
-        guard frames > 0, let data = outBuffer.floatChannelData?[0] else { return [] }
-        return Array(UnsafeBufferPointer(start: data, count: frames))
+        return output
     }
 }
