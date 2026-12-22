@@ -2421,42 +2421,9 @@ final class MixerSession: ObservableObject {
         if isRecording { return }
         let speakers = document.tracks.filter { $0.role == "speaker" }
         let beds = document.tracks.filter { $0.role == "stereo" }
-        if speakers.contains(where: { $0.takes?.isEmpty == false }) {
-            restoreTimeline(speakers: speakers, beds: beds, mixJSON: document.mixJSON, urlForAssetID: urlForAssetID)
-            return
-        }
-        var labeled: [(url: URL, assetID: String)] = []
-        var blankSpeakers = 0
-        for track in speakers {
-            if let id = track.assetID, let url = urlForAssetID(id) {
-                labeled.append((url, id))
-            } else if track.assetID == nil {
-                blankSpeakers += 1
-            }
-        }
-        for track in beds {
-            if let id = track.assetID, let url = urlForAssetID(id) {
-                labeled.append((url, id))
-            }
-        }
-        if labeled.isEmpty && blankSpeakers == 0 && document.mixJSON.isEmpty {
-            closeMixer()
-            return
-        }
-        if labeled.isEmpty {
-            closeMixer()
-            newRecordSession()
-            for _ in 0..<blankSpeakers {
-                addBlankStrip()
-            }
-            applyMixJSON(document.mixJSON)
-            return
-        }
-        importDepotAudio(labeled, append: false)
-        for _ in 0..<blankSpeakers {
-            addBlankStrip()
-        }
-        applyMixJSON(document.mixJSON)
+        // Single-file depot tracks, multi-take lists, and blank speakers all keep
+        // the saved speakerNumber (and track order) so mixJSON can match strips.
+        restoreTimeline(speakers: speakers, beds: beds, mixJSON: document.mixJSON, urlForAssetID: urlForAssetID)
     }
 
     func importDepotAudio(_ items: [(url: URL, assetID: String)], append: Bool) {
@@ -2614,12 +2581,19 @@ final class MixerSession: ObservableObject {
             voices = builtVoices
             stereos = builtBeds
             mixerOpen = true
+            lastMixURL = nil
+            autoMixMode = .off
+            autoGainDb = []
             replaceChannelOrderFromCurrentStrips()
             pruneBrokenMonoLinks()
             sampleRate = engine.sampleRate
             frameCount = engine.frameCount
             playheadFrame = 0
             loungePlayStartFrame = 0
+            if frameCount == 0 {
+                refreshInputDevices()
+                adoptInterfaceSampleRateIfEmpty()
+            }
             if let first = voices.first {
                 selectedChannelID = first.id
             } else if let firstBed = stereos.first {
@@ -2627,6 +2601,7 @@ final class MixerSession: ObservableObject {
             }
             refreshWaveform()
             syncRTASource()
+            syncParamsToEngine()
             applyMixJSON(mixJSON)
             status = "Loaded \(voices.count + stereos.count) track(s) · \(Int(sampleRate)) Hz · \(formatDuration(frames: frameCount, rate: sampleRate))"
         } catch {

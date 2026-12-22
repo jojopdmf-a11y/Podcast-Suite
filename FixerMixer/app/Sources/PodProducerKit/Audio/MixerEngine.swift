@@ -2608,6 +2608,14 @@ final class MixerEngine: @unchecked Sendable {
         return voiceBuffers[index]
     }
 
+    /// Test seam. Speaker number the engine uses for this voice index.
+    func speakerNumberForTest(_ index: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard speakerNumbers.indices.contains(index) else { return index + 1 }
+        return speakerNumbers[index]
+    }
+
     @discardableResult
     private func applyInputDevice(_ engine: AVAudioEngine, uid: String?) -> AudioDeviceID {
         guard let uid,
