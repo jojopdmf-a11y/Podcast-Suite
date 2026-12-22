@@ -35,14 +35,32 @@ final class DeckNoiseCoordinator {
                 continue
             }
             let saved = DeckNoiseStore.savedFingerprint(projectRoot: projectRoot, key: key)
-            let ready = saved?.matchesSource(bytes: source.bytes, modifiedMilliseconds: source.modifiedMilliseconds) == true
+            let rate = model.deckNoiseSampleRate()
+            let frames = voice.frameCount > 0 ? voice.frameCount : model.deckNoiseFrameCount(id: voice.id)
+            let ready = saved?.matches(
+                bytes: source.bytes,
+                modifiedMilliseconds: source.modifiedMilliseconds,
+                sampleRate: rate,
+                frames: frames,
+                timelineKey: voice.timelineKey
+            ) == true
             if voice.enabled, ready {
                 // `engine.load` (append, restore, re-import) clears the cleaned
                 // playback buffer. The fingerprint cache can still match, so a
                 // matching `applied` entry is not enough: reinstall whenever the
                 // mixer no longer holds that copy.
                 if applied[voice.id] != saved || model.deckNoiseIsInstalled(id: voice.id) == false {
-                    installCached(model: model, voice: voice, projectRoot: projectRoot, key: key, fingerprint: saved)
+                    let installed = installCached(model: model, voice: voice, projectRoot: projectRoot, key: key, fingerprint: saved)
+                    if installed == false {
+                        start(
+                            model: model,
+                            voice: voice,
+                            projectRoot: projectRoot,
+                            key: key,
+                            sourceBytes: source.bytes,
+                            sourceModified: source.modifiedMilliseconds
+                        )
+                    }
                 }
                 failures[key] = nil
             } else if voice.enabled {
@@ -103,8 +121,15 @@ final class DeckNoiseCoordinator {
             if let message = failures[key] {
                 throw NoiseReductionError.resampleFailed(message)
             }
+            let frames = voice.frameCount > 0 ? voice.frameCount : model.deckNoiseFrameCount(id: voice.id)
             guard let saved = DeckNoiseStore.savedFingerprint(projectRoot: projectRoot, key: key),
-                  saved.matchesSource(bytes: source.bytes, modifiedMilliseconds: source.modifiedMilliseconds) else {
+                  saved.matches(
+                    bytes: source.bytes,
+                    modifiedMilliseconds: source.modifiedMilliseconds,
+                    sampleRate: model.deckNoiseSampleRate(),
+                    frames: frames,
+                    timelineKey: voice.timelineKey
+                  ) else {
                 throw NoiseReductionError.resampleFailed("A voice track is still waiting for noise reduction.")
             }
         }
@@ -120,22 +145,27 @@ final class DeckNoiseCoordinator {
         DeckNoiseStore.deleteAllPartials(projectRoot: projectRoot)
     }
 
+    @discardableResult
     private func installCached(
         model: ProducerLoungeModel,
         voice: DeckNoiseVoice,
         projectRoot: URL,
         key: String,
         fingerprint: DeckNoiseFingerprint?
-    ) {
-        guard let fingerprint else { return }
+    ) -> Bool {
+        guard let fingerprint else { return false }
         do {
-            let samples = try DeckNoiseStore.readCleaned(projectRoot: projectRoot, key: key)
-            guard samples.isEmpty == false else { return }
-            model.installDeckNoise(id: voice.id, samples: samples)
+            let file = try DeckNoiseStore.readCleanedFile(projectRoot: projectRoot, key: key)
+            guard file.samples.isEmpty == false else { return false }
+            let rate = model.deckNoiseSampleRate()
+            guard abs(file.sampleRate - rate) < 0.5, file.samples.count == fingerprint.frames else { return false }
+            model.installDeckNoise(id: voice.id, samples: file.samples)
             applied[voice.id] = fingerprint
             model.setDeckNoiseProgress(id: voice.id, fraction: nil)
+            return true
         } catch {
             failures[key] = error.localizedDescription
+            return false
         }
     }
 
@@ -150,10 +180,11 @@ final class DeckNoiseCoordinator {
         if jobs[key] != nil { return }
         guard let samples = model.copyDeckNoiseSamples(id: voice.id), samples.isEmpty == false else { return }
         let rate = model.deckNoiseSampleRate()
+        let timelineKey = voice.timelineKey
         let token = UUID()
         let voiceID = voice.id
         DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
-        let task = Task.detached(priority: .userInitiated) { [samples, rate, projectRoot, key, sourceBytes, sourceModified] in
+        let task = Task.detached(priority: .userInitiated) { [samples, rate, projectRoot, key, sourceBytes, sourceModified, timelineKey] in
             let partial = DeckNoiseStore.partialURL(projectRoot: projectRoot, key: key)
             do {
                 let cleaned = try NoiseReduction.clean(samples: samples, sampleRate: rate, progress: { fraction in
@@ -175,7 +206,9 @@ final class DeckNoiseCoordinator {
                     sourceBytes: sourceBytes,
                     sourceModifiedMilliseconds: sourceModified,
                     frames: cleaned.count,
-                    sampleRate: rate
+                    sampleRate: rate,
+                    algorithmVersion: DeckNoiseFingerprint.currentAlgorithmVersion,
+                    timelineKey: timelineKey
                 )
                 try DeckNoiseStore.commit(
                     samples: cleaned,

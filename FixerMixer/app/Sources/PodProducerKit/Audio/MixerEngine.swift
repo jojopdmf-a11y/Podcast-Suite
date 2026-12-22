@@ -2608,6 +2608,14 @@ final class MixerEngine: @unchecked Sendable {
         return voiceBuffers[index]
     }
 
+    /// Frame count of the strip buffer NR cleans. Does not copy samples.
+    func voiceFrameCount(at index: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard voiceBuffers.indices.contains(index) else { return 0 }
+        return voiceBuffers[index].count
+    }
+
     /// Test seam. Speaker number the engine uses for this voice index.
     func speakerNumberForTest(_ index: Int) -> Int {
         lock.lock()

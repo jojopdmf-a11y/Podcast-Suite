@@ -450,13 +450,34 @@ public final class ProducerLoungeModel: ObservableObject {
                 position: voice.noiseReductionPosition,
                 assetID: voice.depotAssetID,
                 fileURL: voice.fileURL,
-                isStereo: voice.isStereo
+                isStereo: voice.isStereo,
+                frameCount: deckNoiseFrameCount(id: voice.id),
+                timelineKey: Self.deckNoiseTimelineKey(voice)
             )
         }
     }
 
     public func deckNoiseSampleRate() -> Double {
         session.sampleRate
+    }
+
+    public func deckNoiseFrameCount(id: Int) -> Int {
+        guard let index = session.voices.firstIndex(where: { $0.id == id }),
+              session.voices[index].isStereo == false else { return 0 }
+        return session.engine.voiceFrameCount(at: index)
+    }
+
+    static func deckNoiseTimelineKey(_ voice: ChannelStripState) -> String {
+        if let takes = voice.timelineTakes, takes.isEmpty == false {
+            return takes.map { take in
+                let asset = take.assetID ?? ""
+                let name = take.fileURL?.lastPathComponent ?? ""
+                return "\(max(0, take.startFrame)):\(asset):\(name)"
+            }.joined(separator: "|")
+        }
+        let asset = voice.depotAssetID ?? ""
+        let name = voice.fileURL?.lastPathComponent ?? ""
+        return "0:\(asset):\(name)"
     }
 
     public func copyDeckNoiseSamples(id: Int) -> [Float]? {
@@ -506,14 +527,29 @@ public struct DeckNoiseVoice: Sendable, Equatable {
     public var assetID: String?
     public var fileURL: URL?
     public var isStereo: Bool
+    /// Timeline length of the strip buffer NR must match, including leading silence.
+    public var frameCount: Int
+    /// Stable take placement, so a moved take rebuilds the cleaned copy.
+    public var timelineKey: String
 
-    public init(id: Int, enabled: Bool, position: Float, assetID: String?, fileURL: URL?, isStereo: Bool) {
+    public init(
+        id: Int,
+        enabled: Bool,
+        position: Float,
+        assetID: String?,
+        fileURL: URL?,
+        isStereo: Bool,
+        frameCount: Int = 0,
+        timelineKey: String = ""
+    ) {
         self.id = id
         self.enabled = enabled
         self.position = position
         self.assetID = assetID
         self.fileURL = fileURL
         self.isStereo = isStereo
+        self.frameCount = frameCount
+        self.timelineKey = timelineKey
     }
 }
 

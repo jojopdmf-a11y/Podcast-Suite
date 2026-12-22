@@ -544,6 +544,7 @@ struct ContentView: View {
                         onPlayPause: { session.loungeTransportToggle() },
                         onStop: { session.loungeTransportStop() }
                     )
+                    DeckSampleRateReadout(sampleRate: session.sampleRate)
                 } else {
                     deskButton("BACK TO TOP", help: "Jump to the start of the timeline") {
                         session.restartPlay()
@@ -563,6 +564,7 @@ struct ContentView: View {
                             ? "Spacebar stops Record"
                             : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
                     )
+                    DeckSampleRateReadout(sampleRate: session.sampleRate)
                 }
                 Button(LoungeFace.buttonTitle("STANDBY", lounge: chrome == .lounge)) { session.toggleRecordStandby() }
                     .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
