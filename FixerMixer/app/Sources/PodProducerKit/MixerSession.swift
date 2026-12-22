@@ -37,7 +37,7 @@ enum GraphicEQBand: Int, CaseIterable, Identifiable {
     }
 }
 
-struct ChannelEQ: Equatable {
+struct ChannelEQ: Equatable, Codable {
     var gains: [Float] = Array(repeating: 0, count: GraphicEQBand.allCases.count)
     var bypass: Bool = false
     /// High-pass cutoff in Hz. `0` (or below `HighPass24DSP.minHz`) = off. Graphic bands are untouched.
@@ -60,7 +60,7 @@ struct ChannelEQ: Equatable {
 }
 
 /// How fast bandwidth collapses as |gain| grows. Notch is the most surgical.
-enum ParaEQWidth: String, CaseIterable, Identifiable, Hashable {
+enum ParaEQWidth: String, CaseIterable, Identifiable, Hashable, Codable {
     case notch
     case narrow
     case wide
@@ -124,7 +124,7 @@ enum ParaEQPlacement: String, CaseIterable, Identifiable, Hashable, Codable {
 }
 
 /// Single speaker-only parametric band. Music / master never get one.
-struct ChannelParaEQ: Equatable {
+struct ChannelParaEQ: Equatable, Codable {
     static let minHz: Float = 40
     static let maxHz: Float = 12_000
     static let minGainDb: Float = -18
@@ -146,7 +146,7 @@ struct ChannelParaEQ: Equatable {
 }
 
 /// Speaker-only dynamic de-esser. Its own reorderable strip slot (`.deess`).
-struct ChannelDeEsser: Equatable {
+struct ChannelDeEsser: Equatable, Codable {
     static let minHz: Float = 1_000
     static let maxHz: Float = 12_000
     static let minThresholdDb: Float = -60
@@ -168,7 +168,7 @@ struct ChannelDeEsser: Equatable {
     }
 }
 
-enum WetterRoom: String, CaseIterable, Identifiable, Hashable {
+enum WetterRoom: String, CaseIterable, Identifiable, Hashable, Codable {
     case drumRoom
     case studio
     case stage
@@ -192,7 +192,7 @@ enum WetterRoom: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-struct VoiceFX: Equatable {
+struct VoiceFX: Equatable, Codable {
     var deVerb: Float = 0
     var deVerbBypass: Bool = false
     var wetter: Float = 0
@@ -478,6 +478,18 @@ final class MixerSession: ObservableObject {
     @Published var autoGainDb: [Float] = []
     @Published var rtaBins: [Float] = Array(repeating: 0, count: RTAAnalyzer.displayBins)
     @Published var status: String = "Drop audio, a TheStrip folder, or use New Track to record from your interface."
+    /// Session clipboard for channel DSP Copy / Paste. Nil until Copy.
+    @Published var copiedChannelDSP: ChannelDSPPreset?
+    /// Named presets from `channelDSPPresetStore`, alphabetical.
+    @Published var savedChannelDSPPresets: [ChannelDSPPreset] = []
+    let channelDSPPresetStore: ChannelDSPPresetStore
+
+    init(presetDirectory: URL? = nil) {
+        channelDSPPresetStore = ChannelDSPPresetStore(
+            directory: presetDirectory ?? ChannelDSPPresetStore.defaultDirectory
+        )
+        savedChannelDSPPresets = channelDSPPresetStore.list()
+    }
     @Published var isPlaying = false
     @Published var isRecording = false {
         didSet {
@@ -962,6 +974,79 @@ final class MixerSession: ObservableObject {
         copyLinkedDSPAndFader(from: voices[idx], to: &voices[peerIdx])
         voices[peerIdx].linkedPeerID = id
         syncParamsToEngine()
+    }
+
+    func copySelectedChannelDSP() {
+        guard let channel = selectedStripState() else { return }
+        copiedChannelDSP = ChannelDSPPreset.capture(from: channel, name: channel.name)
+        status = "Copied DSP from \(channel.name)"
+    }
+
+    func pasteCopiedChannelDSP() {
+        guard let copied = copiedChannelDSP else { return }
+        applyDSPPreset(copied, statusPrefix: "Pasted DSP to")
+    }
+
+    func applySavedChannelDSPPreset(named name: String) {
+        guard let preset = savedChannelDSPPresets.first(where: { $0.name == name })
+                ?? channelDSPPresetStore.list().first(where: { $0.name == name })
+        else { return }
+        applyDSPPreset(preset, statusPrefix: "Loaded preset “\(preset.name)” onto")
+    }
+
+    func saveSelectedChannelDSPPreset(named rawName: String) {
+        guard let channel = selectedStripState() else { return }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name.isEmpty == false else {
+            status = "Name the preset before saving."
+            return
+        }
+        let preset = ChannelDSPPreset.capture(from: channel, name: name)
+        do {
+            try channelDSPPresetStore.save(preset)
+            savedChannelDSPPresets = channelDSPPresetStore.list()
+            status = "Saved preset “\(name)”"
+        } catch {
+            status = "Could not save preset “\(name)”."
+        }
+    }
+
+    func deleteChannelDSPPreset(named name: String) {
+        do {
+            try channelDSPPresetStore.delete(named: name)
+            savedChannelDSPPresets = channelDSPPresetStore.list()
+            status = "Deleted preset “\(name)”"
+        } catch {
+            status = "Could not delete preset “\(name)”."
+        }
+    }
+
+    func reloadChannelDSPPresets() {
+        savedChannelDSPPresets = channelDSPPresetStore.list()
+    }
+
+    private func applyDSPPreset(_ preset: ChannelDSPPreset, statusPrefix: String) {
+        if let idx = voices.firstIndex(where: { $0.id == selectedChannelID }) {
+            preset.apply(to: &voices[idx])
+            let name = voices[idx].name
+            syncLinkedFrom(voices[idx].id)
+            syncParamsToEngine()
+            persistMixIfPossible()
+            status = statusPrefix == "Pasted DSP to" ? "Pasted DSP to \(name)" : "\(statusPrefix) \(name)"
+            return
+        }
+        if let idx = stereos.firstIndex(where: { $0.id == selectedChannelID }) {
+            preset.apply(to: &stereos[idx])
+            let name = stereos[idx].name
+            syncParamsToEngine()
+            persistMixIfPossible()
+            status = statusPrefix == "Pasted DSP to" ? "Pasted DSP to \(name)" : "\(statusPrefix) \(name)"
+        }
+    }
+
+    private func selectedStripState() -> ChannelStripState? {
+        if let voice = voices.first(where: { $0.id == selectedChannelID }) { return voice }
+        return stereos.first(where: { $0.id == selectedChannelID })
     }
 
     private func copyLinkedDSPAndFader(from src: ChannelStripState, to dest: inout ChannelStripState) {

@@ -4,6 +4,7 @@ import SwiftUI
 /// Inspector for the selected channel: RTA + full DSP strip (mirrors channel ON/BYP).
 struct SelectedChannelPanel: View {
     @Binding var channel: ChannelStripState
+    @ObservedObject var session: MixerSession
     var rtaBins: [Float]
     /// Polled by the clip lamp. True for about 2 seconds after the post-gain input hits 0 dBFS.
     var inputIsClipping: () -> Bool = { false }
@@ -13,6 +14,8 @@ struct SelectedChannelPanel: View {
 
     @State private var isRenaming = false
     @FocusState private var nameFieldFocused: Bool
+    @State private var showSavePreset = false
+    @State private var presetNameDraft = ""
 
     /// RTA keeps the height it had before the header was tightened.
     /// The points that header gave back go to EQ 2520.
@@ -86,6 +89,10 @@ struct SelectedChannelPanel: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onChange(of: channel) { _, _ in onChange() }
+        .onAppear { session.reloadChannelDSPPresets() }
+        .sheet(isPresented: $showSavePreset) {
+            savePresetSheet
+        }
     }
 
     private var header: some View {
@@ -97,6 +104,7 @@ struct SelectedChannelPanel: View {
                     if !channel.isStereo {
                         dspAllInline
                     }
+                    dspPresetControls
                 }
                 HStack(spacing: 6) {
                     Text("SELECTED CHANNEL")
@@ -176,6 +184,72 @@ struct SelectedChannelPanel: View {
                 .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var dspPresetControls: some View {
+        HStack(spacing: 4) {
+            Menu("Presets") {
+                if session.savedChannelDSPPresets.isEmpty {
+                    Button("No presets") {}
+                        .disabled(true)
+                } else {
+                    ForEach(session.savedChannelDSPPresets) { preset in
+                        Button(preset.name) {
+                            session.applySavedChannelDSPPreset(named: preset.name)
+                        }
+                    }
+                }
+                Divider()
+                Button("Save Preset…") {
+                    presetNameDraft = channel.name
+                    showSavePreset = true
+                }
+                if session.savedChannelDSPPresets.isEmpty == false {
+                    Menu("Delete Preset") {
+                        ForEach(session.savedChannelDSPPresets) { preset in
+                            Button(preset.name, role: .destructive) {
+                                session.deleteChannelDSPPreset(named: preset.name)
+                            }
+                        }
+                    }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .help("Load, save, or delete a channel DSP preset")
+
+            Button("Copy") { session.copySelectedChannelDSP() }
+                .buttonStyle(MixerGhostButtonStyle(compact: true))
+                .help("Copy this channel’s DSP")
+            Button("Paste") { session.pasteCopiedChannelDSP() }
+                .buttonStyle(MixerGhostButtonStyle(compact: true))
+                .disabled(session.copiedChannelDSP == nil)
+                .help("Paste copied DSP onto this channel")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var savePresetSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Save Preset")
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+            TextField("Preset name", text: $presetNameDraft)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { showSavePreset = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    session.saveSelectedChannelDSPPreset(named: presetNameDraft)
+                    showSavePreset = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(presetNameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 280)
     }
 
     /// Input trim sits in the header. The clip lamp is the signal right after this gain.

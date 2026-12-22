@@ -1888,7 +1888,8 @@ final class MixerEngine: @unchecked Sendable {
                 guard !buf.isEmpty else { continue }
                 try WAVIO.write(
                     url: url,
-                    buffer: .init(sampleRate: sr, channelCount: 1, samples: buf)
+                    buffer: .init(sampleRate: sr, channelCount: 1, samples: buf),
+                    bitsPerSample: 24
                 )
                 written[i] = url
                 starts[i] = 0
