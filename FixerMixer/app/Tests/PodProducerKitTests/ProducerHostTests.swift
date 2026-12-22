@@ -339,21 +339,59 @@ import Testing
 @Test @MainActor func tighterChannelHeaderGivesTheHeightToEQ2520() {
     let column: CGFloat = 480
     let savings = SelectedChannelPanel.Layout.headerSavings
-    #expect(savings == 60)
+    let label = SelectedChannelPanel.Layout.rtaLabelRow
+    #expect(SelectedChannelPanel.Layout.headerBlock == 70)
+    #expect(savings == 38)
+    #expect(label == 15)
     #expect(SelectedChannelPanel.Layout.midRowH == 136)
     #expect(SelectedChannelPanel.Layout.bottomRowH == 150)
 
     let rta = SelectedChannelPanel.Layout.rtaHeight(columnHeight: column, voice: true)
     let eq = SelectedChannelPanel.Layout.eqHeight(columnHeight: column, voice: true)
     let previous = SelectedChannelPanel.Layout.equalShare(columnHeight: column - savings, voice: true)
-    #expect(abs(rta - previous) < 0.01)
-    #expect(abs((eq - rta) - savings) < 0.01)
+    #expect(abs(rta - (previous - label)) < 0.01)
+    #expect(abs((eq - rta) - (savings + label * 2)) < 0.01)
 
     let stereoRTA = SelectedChannelPanel.Layout.rtaHeight(columnHeight: column, voice: false)
     let stereoEQ = SelectedChannelPanel.Layout.eqHeight(columnHeight: column, voice: false)
     let stereoPrevious = SelectedChannelPanel.Layout.equalShare(columnHeight: column - savings, voice: false)
-    #expect(abs(stereoRTA - stereoPrevious) < 0.01)
-    #expect(abs((stereoEQ - stereoRTA) - savings) < 0.01)
+    #expect(abs(stereoRTA - (stereoPrevious - label)) < 0.01)
+    #expect(abs((stereoEQ - stereoRTA) - (savings + label * 2)) < 0.01)
+}
+
+@Test @MainActor func twoRowHeaderKeepsRTAGraphAndEQAtMinimumHeight() {
+    let panel = SelectedChannelPanel.minimumHeight
+    let layout = SelectedChannelPanel.Layout.self
+    #expect(panel == 600)
+    #expect(layout.headerBlock >= 68 && layout.headerBlock <= 70)
+    #expect(layout.headerTitleRow + layout.headerRowGap + layout.headerToolbarRow == layout.headerBlock)
+
+    let column = layout.cardColumnHeight(panelHeight: panel)
+    #expect(abs((column + layout.headerBlock + layout.gap * 3) - panel) < 0.01)
+
+    // Same panel height with the previous 48 pt header. The bar graph is that RTA frame minus the label row.
+    let previousHeader: CGFloat = 48
+    let previousColumn = panel - layout.gap * 3 - previousHeader
+    let previousSavings = layout.legacyHeaderBlock - previousHeader
+    let previousRTA = layout.equalShare(columnHeight: previousColumn - previousSavings, voice: true)
+    let previousGraph = previousRTA - layout.rtaLabelRow
+
+    let rta = layout.rtaHeight(columnHeight: column, voice: true)
+    let eq = layout.eqHeight(columnHeight: column, voice: true)
+    let budget = layout.shareBudget(columnHeight: column, voice: true)
+    #expect(rta > 0)
+    #expect(eq > 0)
+    #expect(abs(rta + eq - budget) < 0.01)
+    #expect(abs(rta - previousGraph) < 0.01)
+
+    let stereoPreviousRTA = layout.equalShare(columnHeight: previousColumn - previousSavings, voice: false)
+    let stereoRTA = layout.rtaHeight(columnHeight: column, voice: false)
+    let stereoEQ = layout.eqHeight(columnHeight: column, voice: false)
+    let stereoBudget = layout.shareBudget(columnHeight: column, voice: false)
+    #expect(stereoRTA > 0)
+    #expect(stereoEQ > 0)
+    #expect(abs(stereoRTA + stereoEQ - stereoBudget) < 0.01)
+    #expect(abs(stereoRTA - (stereoPreviousRTA - layout.rtaLabelRow)) < 0.01)
 }
 
 @Test func monoInputMapsToChannelOne() {
