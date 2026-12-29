@@ -10,10 +10,19 @@ final class DeckNoiseCoordinator {
         var token: UUID
         var task: Task<Void, Never>
         var progress: Double
+        /// Last known id of the strip that started the job. Nil once that strip is gone.
+        var voiceID: Int?
+    }
+
+    /// One strip as last seen. Removing a strip renumbers the ids after it.
+    private struct StripSlot: Equatable {
+        var id: Int
+        var key: String?
     }
 
     private var jobs: [String: Job] = [:]
     private var applied: [Int: DeckNoiseFingerprint] = [:]
+    private var layout: [StripSlot] = []
     private var failures: [String: String] = [:]
 
     func sync(model: ProducerLoungeModel, projectRoot: URL?) {
@@ -22,6 +31,7 @@ final class DeckNoiseCoordinator {
             return
         }
         let voices = model.deckNoiseVoices().filter { $0.isStereo == false }
+        followStrips(voices)
         let present = Set(voices.compactMap { DeckNoiseStore.cacheKey(assetID: $0.assetID, fileURL: $0.fileURL) })
         for key in jobs.keys where present.contains(key) == false {
             cancel(key: key, projectRoot: projectRoot)
@@ -136,13 +146,66 @@ final class DeckNoiseCoordinator {
         report(1, "Cleaning noise…")
     }
 
+    /// Test seam. Lets a test wait for running jobs to finish without syncing again.
+    func runningJobsForTest() -> [Task<Void, Never>] {
+        jobs.values.map(\.task)
+    }
+
     func projectClosing(projectRoot: URL?) {
         for key in Array(jobs.keys) {
             jobs[key]?.task.cancel()
         }
         jobs.removeAll()
         applied.removeAll()
+        layout.removeAll()
         DeckNoiseStore.deleteAllPartials(projectRoot: projectRoot)
+    }
+
+    /// Moves `applied` and each job's remembered id along with its strip, matched by cache key.
+    private func followStrips(_ voices: [DeckNoiseVoice]) {
+        let next = voices.map {
+            StripSlot(id: $0.id, key: DeckNoiseStore.cacheKey(assetID: $0.assetID, fileURL: $0.fileURL))
+        }
+        guard next != layout else { return }
+        var open: [String: [Int]] = [:]
+        for slot in next {
+            if let key = slot.key { open[key, default: []].append(slot.id) }
+        }
+        var moved: [Int: Int] = [:]
+        for slot in layout {
+            if let key = slot.key, let id = open[key]?.first {
+                open[key]?.removeFirst()
+                moved[slot.id] = id
+            }
+        }
+        // A strip whose own source changed in place (a new or retargeted take) keeps its record.
+        var taken = Set(moved.values)
+        let free = Set(next.map(\.id))
+        for slot in layout where moved[slot.id] == nil && free.contains(slot.id) && taken.contains(slot.id) == false {
+            moved[slot.id] = slot.id
+            taken.insert(slot.id)
+        }
+        var remapped: [Int: DeckNoiseFingerprint] = [:]
+        for (id, fingerprint) in applied {
+            if let target = moved[id] { remapped[target] = fingerprint }
+        }
+        applied = remapped
+        for key in Array(jobs.keys) {
+            let target = jobs[key]?.voiceID.flatMap { moved[$0] }
+            jobs[key]?.voiceID = target
+        }
+        layout = next
+    }
+
+    /// Current id of the strip a job belongs to, or nil when no strip has its cache key.
+    private func currentVoiceID(key: String, timelineKey: String, model: ProducerLoungeModel) -> Int? {
+        let voices = model.deckNoiseVoices().filter { $0.isStereo == false }
+        followStrips(voices)
+        let candidates = voices.filter { DeckNoiseStore.cacheKey(assetID: $0.assetID, fileURL: $0.fileURL) == key }
+        if let id = jobs[key]?.voiceID, candidates.contains(where: { $0.id == id }) {
+            return id
+        }
+        return (candidates.first { $0.timelineKey == timelineKey } ?? candidates.first)?.id
     }
 
     @discardableResult
@@ -182,7 +245,6 @@ final class DeckNoiseCoordinator {
         let rate = model.deckNoiseSampleRate()
         let timelineKey = voice.timelineKey
         let token = UUID()
-        let voiceID = voice.id
         DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
         let task = Task.detached(priority: .userInitiated) { [samples, rate, projectRoot, key, sourceBytes, sourceModified, timelineKey] in
             let partial = DeckNoiseStore.partialURL(projectRoot: projectRoot, key: key)
@@ -192,6 +254,7 @@ final class DeckNoiseCoordinator {
                         guard var job = self.jobs[key], job.token == token else { return }
                         job.progress = fraction
                         self.jobs[key] = job
+                        guard let voiceID = self.currentVoiceID(key: key, timelineKey: timelineKey, model: model) else { return }
                         model.setDeckNoiseProgress(id: voiceID, fraction: fraction)
                     }
                 }, isCancelled: { Task.isCancelled })
@@ -222,8 +285,11 @@ final class DeckNoiseCoordinator {
                         DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
                         return
                     }
+                    let current = self.currentVoiceID(key: key, timelineKey: timelineKey, model: model)
                     self.jobs[key] = nil
                     self.failures[key] = nil
+                    // The strip is gone. Its cleaned copy stays on disk as that asset's cache.
+                    guard let voiceID = current else { return }
                     model.installDeckNoise(id: voiceID, samples: cleaned)
                     self.applied[voiceID] = fingerprint
                     model.setDeckNoiseProgress(id: voiceID, fraction: nil)
@@ -242,7 +308,9 @@ final class DeckNoiseCoordinator {
                 DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
                 await MainActor.run {
                     guard self.jobs[key]?.token == token else { return }
+                    let current = self.currentVoiceID(key: key, timelineKey: timelineKey, model: model)
                     self.jobs[key] = nil
+                    guard let voiceID = current else { return }
                     self.failures[key] = error.localizedDescription
                     model.setDeckNoiseProgress(id: voiceID, fraction: nil)
                     model.noteDeckNoiseFailure(error.localizedDescription)
@@ -252,7 +320,7 @@ final class DeckNoiseCoordinator {
                 DeckNoiseStore.deletePartial(projectRoot: projectRoot, key: key)
             }
         }
-        jobs[key] = Job(token: token, task: task, progress: 0)
+        jobs[key] = Job(token: token, task: task, progress: 0, voiceID: voice.id)
         model.setDeckNoiseProgress(id: voice.id, fraction: 0)
     }
 
