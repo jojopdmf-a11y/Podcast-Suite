@@ -22,7 +22,7 @@ enum CougarCalcBrand {
     }
 
     static var supportMailto: URL {
-        URL(string: "mailto:\(supportEmail)?subject=\(company)%20Support")!
+        URL(string: "mailto:\(supportEmail)?subject=PodParlor%20Support")!
     }
 
     /// Marketing version from Info.plist (CFBundleShortVersionString).
