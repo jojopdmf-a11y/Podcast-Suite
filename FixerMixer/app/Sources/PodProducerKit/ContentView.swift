@@ -544,6 +544,7 @@ struct ContentView: View {
                         onPlayPause: { session.loungeTransportToggle() },
                         onStop: { session.loungeTransportStop() }
                     )
+                    DeckSampleRateReadout(sampleRate: session.sampleRate)
                 } else {
                     deskButton("BACK TO TOP", help: "Jump to the start of the timeline") {
                         session.restartPlay()
@@ -563,6 +564,7 @@ struct ContentView: View {
                             ? "Spacebar stops Record"
                             : (session.isRecordStandby ? "Spacebar leaves Standby" : "Spacebar toggles play/pause")
                     )
+                    DeckSampleRateReadout(sampleRate: session.sampleRate)
                 }
                 Button(LoungeFace.buttonTitle("STANDBY", lounge: chrome == .lounge)) { session.toggleRecordStandby() }
                     .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
@@ -776,12 +778,14 @@ struct ContentView: View {
             )
         } else {
             TimelineWaveformView(
-                peaks: session.waveformPeaks,
+                peaks: session.waveformDetailPeaks.isEmpty ? session.waveformPeaks : session.waveformDetailPeaks,
                 playhead: session.playheadNormalized,
                 channelName: session.selectedChannelName,
                 currentTime: formatTime(session.playheadFrame),
                 duration: formatTime(session.frameCount),
                 muteSpans: session.selectedMuteSpansNormalized,
+                peakBinFrames: session.waveformDetailBinFrames,
+                frameCount: session.frameCount,
                 onSeek: { session.seekNormalized($0) },
                 onPaintMute: { session.paintMute(normalizedFrom: $0, to: $1) },
                 onClearMute: { session.clearMute(normalizedFrom: $0, to: $1) },

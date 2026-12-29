@@ -3,17 +3,43 @@ import Foundation
 
 /// Source identity for a cleaned copy. Size and modification time, as stored
 /// when the copy was written. A new recording changes one of them.
+/// `algorithmVersion` is missing on copies written before timeline alignment
+/// was checked; those decode as 0 and are rebuilt.
 public struct DeckNoiseFingerprint: Codable, Equatable, Sendable {
+    public static let currentAlgorithmVersion = 2
+
     public var sourceBytes: Int64
     public var sourceModifiedMilliseconds: Int64
     public var frames: Int
     public var sampleRate: Double
+    public var algorithmVersion: Int
+    /// Stable description of take start frames. Empty on older sidecars.
+    public var timelineKey: String
 
-    public init(sourceBytes: Int64, sourceModifiedMilliseconds: Int64, frames: Int, sampleRate: Double) {
+    public init(
+        sourceBytes: Int64,
+        sourceModifiedMilliseconds: Int64,
+        frames: Int,
+        sampleRate: Double,
+        algorithmVersion: Int = DeckNoiseFingerprint.currentAlgorithmVersion,
+        timelineKey: String = ""
+    ) {
         self.sourceBytes = sourceBytes
         self.sourceModifiedMilliseconds = sourceModifiedMilliseconds
         self.frames = frames
         self.sampleRate = sampleRate
+        self.algorithmVersion = algorithmVersion
+        self.timelineKey = timelineKey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourceBytes = try container.decode(Int64.self, forKey: .sourceBytes)
+        sourceModifiedMilliseconds = try container.decode(Int64.self, forKey: .sourceModifiedMilliseconds)
+        frames = try container.decode(Int.self, forKey: .frames)
+        sampleRate = try container.decode(Double.self, forKey: .sampleRate)
+        algorithmVersion = try container.decodeIfPresent(Int.self, forKey: .algorithmVersion) ?? 0
+        timelineKey = try container.decodeIfPresent(String.self, forKey: .timelineKey) ?? ""
     }
 
     public static func source(of url: URL) -> (bytes: Int64, modifiedMilliseconds: Int64)? {
@@ -25,7 +51,30 @@ public struct DeckNoiseFingerprint: Codable, Equatable, Sendable {
     }
 
     public func matchesSource(bytes: Int64, modifiedMilliseconds: Int64) -> Bool {
-        sourceBytes == bytes && sourceModifiedMilliseconds == modifiedMilliseconds && frames > 0 && sampleRate > 0
+        algorithmVersion == Self.currentAlgorithmVersion
+            && sourceBytes == bytes
+            && sourceModifiedMilliseconds == modifiedMilliseconds
+            && frames > 0
+            && sampleRate > 0
+    }
+
+    /// A cached copy is usable only when it was made by the current cleaner,
+    /// at this session rate, for this timeline length and take placement.
+    public func matches(
+        bytes: Int64,
+        modifiedMilliseconds: Int64,
+        sampleRate: Double,
+        frames: Int,
+        timelineKey: String
+    ) -> Bool {
+        algorithmVersion == Self.currentAlgorithmVersion
+            && sourceBytes == bytes
+            && sourceModifiedMilliseconds == modifiedMilliseconds
+            && self.frames == frames
+            && frames > 0
+            && abs(self.sampleRate - sampleRate) < 0.5
+            && sampleRate > 0
+            && self.timelineKey == timelineKey
     }
 }
 
@@ -69,7 +118,11 @@ public enum DeckNoiseStore {
     }
 
     public static func readCleaned(projectRoot: URL, key: String) throws -> [Float] {
-        try DeckNoiseFile.readMono(finalURL(projectRoot: projectRoot, key: key)).samples
+        try readCleanedFile(projectRoot: projectRoot, key: key).samples
+    }
+
+    public static func readCleanedFile(projectRoot: URL, key: String) throws -> (samples: [Float], sampleRate: Double) {
+        try DeckNoiseFile.readMono(finalURL(projectRoot: projectRoot, key: key))
     }
 
     /// Writes the cleaned samples to a partial file, then moves them into place

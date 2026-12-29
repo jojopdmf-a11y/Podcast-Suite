@@ -379,6 +379,7 @@ struct DeckLoungeHeader: View {
                 onPlayPause: onTogglePlay,
                 onStop: onStop
             )
+            DeckSampleRateReadout(sampleRate: session.sampleRate)
             Button(LoungeFace.buttonTitle("STANDBY"), action: onStandby)
                 .buttonStyle(MixerStandbyButtonStyle(engaged: session.isRecordStandby))
                 .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -539,5 +540,42 @@ struct DeckLoungeHeader: View {
         .disabled(!enabled)
         .help(help)
         .modifier(DeckButtonIdentity(identifier: identifier, label: label))
+    }
+}
+
+/// Compact session-rate text for the Decks transport. Whole kilohertz drop the
+/// decimal (`48 kHz`); others keep one digit (`44.1 kHz`).
+enum DeckSampleRateFormat {
+    static func label(_ rate: Double) -> String {
+        guard rate.isFinite, rate > 0 else { return "— kHz" }
+        let kilo = rate / 1_000
+        let tenths = (kilo * 10).rounded() / 10
+        if abs(tenths - tenths.rounded()) < 0.05 {
+            return "\(Int(tenths.rounded())) kHz"
+        }
+        return String(format: "%.1f kHz", tenths)
+    }
+}
+
+/// Dim sample-rate readout that sits beside the transport clock.
+struct DeckSampleRateReadout: View {
+    var sampleRate: Double
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text("·")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(MixerTheme.textSecondary.opacity(0.45))
+            Text(DeckSampleRateFormat.label(sampleRate))
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(MixerTheme.textSecondary.opacity(0.78))
+                .monospacedDigit()
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .help("Session sample rate")
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("decks.sampleRate")
+        .accessibilityLabel(DeckSampleRateFormat.label(sampleRate))
     }
 }
