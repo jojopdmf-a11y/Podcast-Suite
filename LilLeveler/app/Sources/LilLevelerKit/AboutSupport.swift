@@ -10,11 +10,11 @@ enum CougarCalcBrand {
     static func partOfLine(suiteName: String = CougarCalcBrand.suiteName) -> String {
         "Part of \(suiteName)"
     }
-    /// Update when the real domain is live.
-    static let websiteURL = URL(string: "https://cougarcalc.com")!
-    static let privacyURL = URL(string: "https://cougarcalc.com/privacy")!
-    static let termsURL = URL(string: "https://cougarcalc.com/terms")!
-    static let supportEmail = "hello@cougarcalc.com"
+    /// Website, privacy, and terms pages on podparlor.com.
+    static let websiteURL = URL(string: "https://podparlor.com")!
+    static let privacyURL = URL(string: "https://podparlor.com/privacy")!
+    static let termsURL = URL(string: "https://podparlor.com/terms")!
+    static let supportEmail = "hello@podparlor.com"
     static let copyrightYear = 2026
 
     static var copyrightLine: String {
