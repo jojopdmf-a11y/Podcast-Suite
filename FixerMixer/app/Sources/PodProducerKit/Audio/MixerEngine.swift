@@ -87,6 +87,12 @@ final class MixerEngine: @unchecked Sendable {
     private let waveformLock = NSLock()
     private var cachedVoicePeaks: [[Float]] = []
     private var cachedMasterPeaks: [Float] = []
+    private var cachedVoiceFinePeaks: [[Float]] = []
+    private var cachedStereoFinePeaks: [[Float]] = []
+    private var cachedMasterFinePeaks: [Float] = []
+    private var cachedFineBinFrames: Int = 960
+    private var cachedWaveformFrames: Int = 0
+    private var cachedWaveformGeneration: Int = 0
     private let waveformBinCount = 2048
 
     private var voiceMuteSpans: [[MuteSpan]] = []
@@ -211,6 +217,43 @@ final class MixerEngine: @unchecked Sendable {
         return cachedVoicePeaks[channelIndex]
     }
 
+    /// Fine peak envelope (~≤ 20 ms bins) for the single-track waveform. Empty while a strip is live-recording.
+    func waveformFinePeaks(channelIndex: Int?, music: Bool, masterMix: Bool = false, stereoIndex: Int? = nil) -> [Float] {
+        waveformLock.lock()
+        defer { waveformLock.unlock() }
+        if masterMix { return cachedMasterFinePeaks }
+        if music {
+            let idx = stereoIndex ?? 0
+            guard cachedStereoFinePeaks.indices.contains(idx) else { return [] }
+            return cachedStereoFinePeaks[idx]
+        }
+        guard let channelIndex, cachedVoiceFinePeaks.indices.contains(channelIndex) else {
+            return []
+        }
+        if let live = liveWaveform, live.isArmed(voiceIndex: channelIndex) {
+            return []
+        }
+        return cachedVoiceFinePeaks[channelIndex]
+    }
+
+    func waveformFineBinFrames() -> Int {
+        waveformLock.lock()
+        defer { waveformLock.unlock() }
+        return cachedFineBinFrames
+    }
+
+    func waveformCacheFrameCount() -> Int {
+        waveformLock.lock()
+        defer { waveformLock.unlock() }
+        return cachedWaveformFrames
+    }
+
+    func waveformCacheGeneration() -> Int {
+        waveformLock.lock()
+        defer { waveformLock.unlock() }
+        return cachedWaveformGeneration
+    }
+
     private func liveVoicePeaks(channelIndex: Int, session: RecordSession) -> [Float] {
         let bins = waveformBinCount
         let old = cachedVoicePeaks[channelIndex]
@@ -285,34 +328,60 @@ final class MixerEngine: @unchecked Sendable {
     }
 
     /// Downsample interleaved samples to a normalized peak envelope. No full-length copies.
-    private func downsampleAbs(_ samples: [Float], binCount: Int, frameCount: Int, channelCount: Int) -> [Float] {
+    /// Fine bins, when requested, are filled in the same sample scan as the coarse overview bins.
+    private func downsampleAbs(
+        _ samples: [Float],
+        binCount: Int,
+        frameCount: Int,
+        channelCount: Int,
+        fineBinFrames: Int = 0
+    ) -> (coarse: [Float], fine: [Float]) {
         let frames = max(0, frameCount)
-        guard frames > 0, !samples.isEmpty else { return Array(repeating: 0, count: binCount) }
+        let fineCount = (fineBinFrames > 0 && frames > 0) ? (frames + fineBinFrames - 1) / fineBinFrames : 0
+        guard frames > 0, !samples.isEmpty else {
+            return (Array(repeating: 0, count: binCount), Array(repeating: 0, count: fineCount))
+        }
         let ch = max(1, channelCount)
-        var out = [Float](repeating: 0, count: binCount)
-        for i in 0..<binCount {
-            let start = i * frames / binCount
-            let end = max(start + 1, (i + 1) * frames / binCount)
-            var peak: Float = 0
-            for f in start..<min(end, frames) {
-                if ch <= 1 {
-                    if f < samples.count { peak = max(peak, abs(samples[f])) }
-                } else {
-                    let base = f * ch
-                    if base + 1 < samples.count {
-                        peak = max(peak, abs(samples[base]), abs(samples[base + 1]))
-                    } else if base < samples.count {
-                        peak = max(peak, abs(samples[base]))
+        var coarse = [Float](repeating: 0, count: binCount)
+        var fine = fineCount > 0 ? [Float](repeating: 0, count: fineCount) : []
+        samples.withUnsafeBufferPointer { buf in
+            let sampleCount = buf.count
+            for i in 0..<binCount {
+                let start = i * frames / binCount
+                let end = max(start + 1, (i + 1) * frames / binCount)
+                var peak: Float = 0
+                for f in start..<min(end, frames) {
+                    var samplePeak: Float = 0
+                    if ch <= 1 {
+                        if f < sampleCount { samplePeak = abs(buf[f]) }
+                    } else {
+                        let base = f * ch
+                        if base + 1 < sampleCount {
+                            samplePeak = max(abs(buf[base]), abs(buf[base + 1]))
+                        } else if base < sampleCount {
+                            samplePeak = abs(buf[base])
+                        }
+                    }
+                    peak = max(peak, samplePeak)
+                    if fineCount > 0 {
+                        let fi = min(fineCount - 1, f / fineBinFrames)
+                        if samplePeak > fine[fi] { fine[fi] = samplePeak }
                     }
                 }
+                coarse[i] = peak
             }
-            out[i] = peak
         }
-        let maxPeak = out.max() ?? 1
-        if maxPeak > 1e-6 {
-            for i in 0..<binCount { out[i] /= maxPeak }
+        let maxCoarse = coarse.max() ?? 1
+        if maxCoarse > 1e-6 {
+            for i in 0..<binCount { coarse[i] /= maxCoarse }
         }
-        return out
+        if fineCount > 0 {
+            let maxFine = fine.max() ?? 1
+            if maxFine > 1e-6 {
+                for i in 0..<fineCount { fine[i] /= maxFine }
+            }
+        }
+        return (coarse, fine)
     }
 
     func load(
@@ -430,9 +499,10 @@ final class MixerEngine: @unchecked Sendable {
         let snapStereos = stereoBuffers
         let snapChannels = stereoChannelCounts
         let snapFrames = frameCount
+        let snapRate = sampleRate
         lock.unlock()
         holdsLock = false
-        publishWaveformCache(voices: snapVoices, stereos: snapStereos, stereoChannels: snapChannels, frames: snapFrames)
+        publishWaveformCache(voices: snapVoices, stereos: snapStereos, stereoChannels: snapChannels, frames: snapFrames, sampleRate: snapRate)
     }
 
     /// One file in a channel's saved take list.
@@ -559,9 +629,10 @@ final class MixerEngine: @unchecked Sendable {
         let snapStereos = stereoBuffers
         let snapChannels = stereoChannelCounts
         let snapFrames = frameCount
+        let snapRate = sampleRate
         lock.unlock()
         holdsLock = false
-        publishWaveformCache(voices: snapVoices, stereos: snapStereos, stereoChannels: snapChannels, frames: snapFrames)
+        publishWaveformCache(voices: snapVoices, stereos: snapStereos, stereoChannels: snapChannels, frames: snapFrames, sampleRate: snapRate)
     }
 
     private static func monoMix(_ buf: WAVIO.Buffer) -> [Float] {
@@ -866,23 +937,37 @@ final class MixerEngine: @unchecked Sendable {
         let stereos = stereoBuffers
         let stereoChs = stereoChannelCounts
         let frames = frameCount
+        let rate = sampleRate
         lock.unlock()
-        publishWaveformCache(voices: voices, stereos: stereos, stereoChannels: stereoChs, frames: frames)
+        publishWaveformCache(voices: voices, stereos: stereos, stereoChannels: stereoChs, frames: frames, sampleRate: rate)
     }
 
     private func publishWaveformCache(
         voices: [[Float]],
         stereos: [[Float]],
         stereoChannels: [Int],
-        frames: Int
+        frames: Int,
+        sampleRate: Double
     ) {
         let bins = waveformBinCount
-        let voicePeaks = voices.map { downsampleAbs($0, binCount: bins, frameCount: $0.count, channelCount: 1) }
+        let fineFrames = WaveformLayout.fineBinFrames(sampleRate: sampleRate)
+        var voicePeaks: [[Float]] = []
+        var voiceFine: [[Float]] = []
+        voicePeaks.reserveCapacity(voices.count)
+        voiceFine.reserveCapacity(voices.count)
+        for buf in voices {
+            let built = downsampleAbs(buf, binCount: bins, frameCount: buf.count, channelCount: 1, fineBinFrames: fineFrames)
+            voicePeaks.append(built.coarse)
+            voiceFine.append(built.fine)
+        }
         var stereoPeaks: [[Float]] = []
+        var stereoFine: [[Float]] = []
         for i in stereos.indices {
             let ch = max(1, stereoChannels.indices.contains(i) ? stereoChannels[i] : 2)
             let count = stereos[i].count / ch
-            stereoPeaks.append(downsampleAbs(stereos[i], binCount: bins, frameCount: count, channelCount: ch))
+            let built = downsampleAbs(stereos[i], binCount: bins, frameCount: count, channelCount: ch, fineBinFrames: fineFrames)
+            stereoPeaks.append(built.coarse)
+            stereoFine.append(built.fine)
         }
 
         var master = [Float](repeating: 0, count: bins)
@@ -913,11 +998,44 @@ final class MixerEngine: @unchecked Sendable {
             for i in 0..<bins { master[i] /= maxPeak }
         }
 
+        let masterFine = Self.masterFinePeaks(voices: voiceFine, stereos: stereoFine, frames: frames, fineBinFrames: fineFrames)
+
         waveformLock.lock()
         cachedVoicePeaks = voicePeaks
         cachedStereoPeaks = stereoPeaks
         cachedMasterPeaks = master
+        cachedVoiceFinePeaks = voiceFine
+        cachedStereoFinePeaks = stereoFine
+        cachedMasterFinePeaks = masterFine
+        cachedFineBinFrames = fineFrames
+        cachedWaveformFrames = frames
+        cachedWaveformGeneration += 1
         waveformLock.unlock()
+    }
+
+    /// Master fine peaks from the already-built track envelopes. Does not rescan samples.
+    private static func masterFinePeaks(
+        voices: [[Float]],
+        stereos: [[Float]],
+        frames: Int,
+        fineBinFrames: Int
+    ) -> [Float] {
+        let bins = fineBinFrames > 0 && frames > 0 ? (frames + fineBinFrames - 1) / fineBinFrames : 0
+        guard bins > 0 else { return [] }
+        var master = [Float](repeating: 0, count: bins)
+        for track in voices {
+            let n = min(bins, track.count)
+            for i in 0..<n { master[i] = max(master[i], track[i]) }
+        }
+        for track in stereos {
+            let n = min(bins, track.count)
+            for i in 0..<n { master[i] = max(master[i], track[i]) }
+        }
+        let maxPeak = master.max() ?? 1
+        if maxPeak > 1e-6 {
+            for i in 0..<bins { master[i] /= maxPeak }
+        }
+        return master
     }
 
     func updateParams(

@@ -567,6 +567,11 @@ final class MixerSession: ObservableObject {
     /// Frame Lounge Stop returns to. Recorded when timeline playback starts. Standalone play ignores it.
     private var loungePlayStartFrame: Int = 0
     @Published var waveformPeaks: [Float] = []
+    /// Fine peaks for the single-track view. Empty while the selected strip is live-recording.
+    @Published var waveformDetailPeaks: [Float] = []
+    @Published var waveformDetailBinFrames: Int = 0
+    private var waveformDetailGeneration: Int = -1
+    private var waveformDetailChannelID: Int = .min
     /// Left-to-right strip order (channel ids). Audio routing stays put.
     @Published var channelOrder: [Int] = []
 
@@ -1410,6 +1415,37 @@ final class MixerSession: ObservableObject {
             waveformPeaks = engine.waveformPeaks(channelIndex: idx, music: false, masterMix: false, binCount: 900)
         } else {
             waveformPeaks = []
+        }
+        refreshWaveformDetail()
+    }
+
+    /// Fine peaks for TimelineWaveformView. Reuses the cached array when the channel and cache have not changed.
+    private func refreshWaveformDetail() {
+        let generation = engine.waveformCacheGeneration()
+        if !isRecording,
+           generation == waveformDetailGeneration,
+           selectedChannelID == waveformDetailChannelID,
+           waveformDetailBinFrames > 0 {
+            return
+        }
+        waveformDetailGeneration = generation
+        waveformDetailChannelID = selectedChannelID
+        let fine: [Float]
+        if selectedChannelID == ChannelStripState.masterID {
+            fine = engine.waveformFinePeaks(channelIndex: nil, music: false, masterMix: true)
+        } else if let idx = stereos.firstIndex(where: { $0.id == selectedChannelID }) {
+            fine = engine.waveformFinePeaks(channelIndex: nil, music: true, masterMix: false, stereoIndex: idx)
+        } else if let idx = voices.firstIndex(where: { $0.id == selectedChannelID }) {
+            fine = engine.waveformFinePeaks(channelIndex: idx, music: false, masterMix: false)
+        } else {
+            fine = []
+        }
+        if fine.isEmpty {
+            waveformDetailPeaks = waveformPeaks
+            waveformDetailBinFrames = 0
+        } else {
+            waveformDetailPeaks = fine
+            waveformDetailBinFrames = engine.waveformFineBinFrames()
         }
     }
 
@@ -2317,6 +2353,10 @@ final class MixerSession: ObservableObject {
         playheadFrame = 0
         loungePlayStartFrame = 0
         waveformPeaks = []
+        waveformDetailPeaks = []
+        waveformDetailBinFrames = 0
+        waveformDetailGeneration = -1
+        waveformDetailChannelID = .min
         channelOrder = []
         selectedChannelID = ChannelStripState.masterID
         status = "Drop audio, a TheStrip folder, or use New Track to record from your interface."
