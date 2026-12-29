@@ -2024,7 +2024,7 @@ struct TimelineWaveformView: View {
                     .help("Zoom out")
                 Button("+") { nudgeZoom(2) }
                     .buttonStyle(WaveformTransportButtonStyle())
-                    .disabled(zoom >= 15.9)
+                    .disabled(zoom >= 31.9)
                     .help("Zoom in")
                 Button(LoungeFace.buttonTitle("RESET", lounge: kitLounge)) { zoom = 1; start = 0 }
                     .buttonStyle(WaveformTransportButtonStyle())
@@ -2180,7 +2180,7 @@ struct TimelineWaveformView: View {
     }
 
     private func zoomAroundAnchor(_ newZoom: Double, anchor: Double, fractionInWindow: Double) {
-        let z = min(16, max(1, newZoom))
+        let z = min(32, max(1, newZoom))
         let nextWindow = WaveformLayout.window(zoom: z)
         start = WaveformLayout.start(playhead: anchor, window: nextWindow, playheadFraction: fractionInWindow)
         zoom = z
