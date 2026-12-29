@@ -1114,9 +1114,9 @@ struct SettingsView: View {
                         .keyboardShortcut(.defaultAction)
                 }
                 HStack(spacing: 14) {
-                    Link("Privacy", destination: URL(string: "https://cougarcalc.com/privacy")!)
+                    Link("Privacy", destination: URL(string: "https://podparlor.com/privacy")!)
                         .foregroundStyle(StripperTheme.cyan)
-                    Link("Terms", destination: URL(string: "https://cougarcalc.com/terms")!)
+                    Link("Terms", destination: URL(string: "https://podparlor.com/terms")!)
                         .foregroundStyle(StripperTheme.cyan)
                 }
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
