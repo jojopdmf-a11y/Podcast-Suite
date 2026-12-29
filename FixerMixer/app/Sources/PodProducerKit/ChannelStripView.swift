@@ -1972,6 +1972,9 @@ struct TimelineWaveformView: View {
     var currentTime: String
     var duration: String
     var muteSpans: [(Double, Double)] = []
+    /// Frames per peak bin. 0 means equal slices of the timeline (coarse live-recording peaks).
+    var peakBinFrames: Int = 0
+    var frameCount: Int = 0
     var onSeek: (Double) -> Void
     var onPaintMute: (Double, Double) -> Void = { _, _ in }
     var onClearMute: (Double, Double) -> Void = { _, _ in }
@@ -1988,15 +1991,7 @@ struct TimelineWaveformView: View {
         case seek, mute, clear
     }
 
-    private var window: Double { 1 / max(1, zoom) }
-
-    private var visiblePeaks: [Float] {
-        guard peaks.count > 1, zoom > 1.001 else { return peaks }
-        let last = Double(peaks.count - 1)
-        let i0 = max(0, Int((start * last).rounded(.down)))
-        let i1 = min(peaks.count - 1, max(i0 + 1, Int(((start + window) * last).rounded(.up))))
-        return Array(peaks[i0...i1])
-    }
+    private var window: Double { WaveformLayout.window(zoom: zoom) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -2044,26 +2039,32 @@ struct TimelineWaveformView: View {
 
             GeometryReader { geo in
                 let w = geo.size.width
-                let localPlayhead = (playhead - start) / window
+                let playheadX = WaveformLayout.pixelX(
+                    normalized: playhead,
+                    start: start,
+                    window: window,
+                    width: Double(w)
+                )
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(MixerTheme.panelRaised)
 
                     Canvas { context, size in
-                        let display = visiblePeaks
-                        let count = max(display.count, 1)
+                        let bars = WaveformDrawing.columnBars(
+                            peaks: peaks,
+                            binFrames: peakBinFrames,
+                            frameCount: frameCount,
+                            start: start,
+                            window: window,
+                            width: Double(size.width)
+                        )
                         let mid = size.height / 2
-                        for (i, peak) in display.enumerated() {
-                            let x = size.width * CGFloat(i) / CGFloat(count)
-                            let amp = CGFloat(peak) * (size.height * 0.42)
-                            var path = Path()
-                            path.move(to: CGPoint(x: x, y: mid - amp))
-                            path.addLine(to: CGPoint(x: x, y: mid + amp))
-                            context.stroke(
-                                path,
-                                with: .color(MixerTheme.cyan.opacity(0.75)),
-                                lineWidth: max(1, size.width / CGFloat(count))
-                            )
+                        for bar in bars {
+                            let amp = CGFloat(bar.peak) * (size.height * 0.42)
+                            let x0 = CGFloat(bar.x0)
+                            let width = max(1, CGFloat(bar.x1 - bar.x0))
+                            let rect = CGRect(x: x0, y: mid - amp, width: width, height: max(1, amp * 2))
+                            context.fill(Path(rect), with: .color(MixerTheme.cyan.opacity(0.75)))
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -2080,12 +2081,12 @@ struct TimelineWaveformView: View {
                         )
                     }
 
-                    if localPlayhead >= 0, localPlayhead <= 1 {
+                    if playheadX >= 0, playheadX <= Double(w) {
                         Rectangle()
                             .fill(MixerTheme.lime)
                             .frame(width: 2)
                             .shadow(color: MixerTheme.lime.opacity(0.7), radius: 4)
-                            .offset(x: CGFloat(localPlayhead) * (w - 2))
+                            .offset(x: CGFloat(playheadX))
                     }
 
                     Color.clear
@@ -2152,23 +2153,22 @@ struct TimelineWaveformView: View {
 
     @ViewBuilder
     private func muteOverlay(span: (Double, Double), width w: CGFloat, color: Color) -> some View {
-        let left = (span.0 - start) / window
-        let right = (span.1 - start) / window
-        let lo = max(0.0, min(1.0, left))
-        let hi = max(0.0, min(1.0, right))
+        let left = WaveformLayout.pixelX(normalized: span.0, start: start, window: window, width: Double(w))
+        let right = WaveformLayout.pixelX(normalized: span.1, start: start, window: window, width: Double(w))
+        let lo = max(0.0, min(Double(w), left))
+        let hi = max(0.0, min(Double(w), right))
         if hi > lo {
             Rectangle()
                 .fill(color)
-                .frame(width: max(1, CGFloat(hi - lo) * w))
+                .frame(width: max(1, CGFloat(hi - lo)))
                 .frame(maxHeight: .infinity)
-                .offset(x: CGFloat(lo) * w)
+                .offset(x: CGFloat(lo))
                 .allowsHitTesting(false)
         }
     }
 
     private func xToNormalized(_ x: CGFloat, width w: CGFloat) -> Double {
-        let tVis = max(0, min(1, x / max(w, 1)))
-        return start + tVis * window
+        WaveformLayout.normalizedTime(pixelX: Double(x), start: start, window: window, width: Double(w))
     }
 
     private func nudgeZoom(_ factor: Double) {
@@ -2181,9 +2181,8 @@ struct TimelineWaveformView: View {
 
     private func zoomAroundAnchor(_ newZoom: Double, anchor: Double, fractionInWindow: Double) {
         let z = min(16, max(1, newZoom))
-        let nextWindow = 1 / z
-        let frac = max(0, min(1, fractionInWindow))
-        start = min(max(0, anchor - frac * nextWindow), max(0, 1 - nextWindow))
+        let nextWindow = WaveformLayout.window(zoom: z)
+        start = WaveformLayout.start(playhead: anchor, window: nextWindow, playheadFraction: fractionInWindow)
         zoom = z
     }
 
@@ -2206,7 +2205,7 @@ struct TimelineWaveformView: View {
         // scrollingDeltaX already follows the Mac “natural scroll” preference:
         // swipe right moves the wave with your fingers (earlier audio).
         let next = start - (Double(dx) / Double(width)) * window
-        start = min(max(0, next), max(0, 1 - window))
+        start = WaveformLayout.clampedStart(next, window: window)
         return true
     }
 
@@ -2230,12 +2229,7 @@ struct TimelineWaveformView: View {
     }
 
     private func keepPlayheadVisible(_ p: Double) {
-        let w = window
-        if p < start {
-            start = max(0, p - w * 0.08)
-        } else if p > start + w {
-            start = min(1 - w, p - w * 0.92)
-        }
+        start = WaveformLayout.startKeepingPlayheadVisible(playhead: p, start: start, window: window)
     }
 }
 

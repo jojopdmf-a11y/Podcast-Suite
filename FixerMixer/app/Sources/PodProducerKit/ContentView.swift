@@ -778,12 +778,14 @@ struct ContentView: View {
             )
         } else {
             TimelineWaveformView(
-                peaks: session.waveformPeaks,
+                peaks: session.waveformDetailPeaks.isEmpty ? session.waveformPeaks : session.waveformDetailPeaks,
                 playhead: session.playheadNormalized,
                 channelName: session.selectedChannelName,
                 currentTime: formatTime(session.playheadFrame),
                 duration: formatTime(session.frameCount),
                 muteSpans: session.selectedMuteSpansNormalized,
+                peakBinFrames: session.waveformDetailBinFrames,
+                frameCount: session.frameCount,
                 onSeek: { session.seekNormalized($0) },
                 onPaintMute: { session.paintMute(normalizedFrom: $0, to: $1) },
                 onClearMute: { session.clearMute(normalizedFrom: $0, to: $1) },
